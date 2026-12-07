@@ -98,6 +98,13 @@ const product = (n, title, collection, variants, extra = {}) => ({ id: gid('Prod
     await sync.syncProduct(tq, lib)
     ok((await prod('Muse_RD99991')).archived === true, 'archived, not deleted')
 
+    console.log('9b. Paper samples are not stock; a draft without SKU is not a problem yet')
+    ok(sync.isIgnoredProduct('gid://shopify/Product/9534096212181') && sync.isIgnoredProduct(9534096212181) && !sync.isIgnoredProduct(123), 'samples product recognised by id, gid or number')
+    r = await sync.syncProduct(tq, product(9534096212181, 'Fragrance samples', 'The Library', [variant(9100050, 'Muse_TS00001', '5 Sample', null)]))
+    ok(r.ignored && r.issues.length === 0, 'samples ignored, no duplicate-SKU warning')
+    r = await sync.syncProduct(tq, product(9000007, 'Room Spray (Copy)', 'The Atelier', [variant(9100060, '', 'Default Title', null)], { status: 'DRAFT' }))
+    ok(r.issues.length === 0 && (await pend(gid('Product', 9000007))).length === 0, 'draft with no SKU: no warning')
+
     console.log('10. Day zero: a store read that comes back empty archives nothing')
     const empty = await sync.syncAll({ dryRun: true, products: [] })
     ok(empty.archived.length === 0 && empty.issues.some((i) => /too many to archive/.test(i.reason)), 'guard holds, nothing archived')

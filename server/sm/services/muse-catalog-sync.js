@@ -13,6 +13,14 @@ const { shopifyGraphQL } = require('./shopify-sync')
 const { canUseOil, SECTOR_FOR_UNIT } = require('./fragrance-library')
 
 const COLLECTIONS = { 'The Library': 'library', 'The Atelier': 'atelier', 'The Archive': 'archive' }
+// Store products that are not stock, by Shopify product id. Their lines move
+// nothing and raise nothing, here and in the order/shipment webhooks.
+// "Fragrance samples" sells paper scent strips under The Library's Adventure
+// codes (Muse_TS00001 / Muse_RS00001), so until this a sample sold deducted an
+// Adventure Travel Spray or Room Spray (owner, 7 Dec 2026: "se for strips não
+// tem pq controlar isso").
+const IGNORED_PRODUCTS = { '9534096212181': 'Fragrance samples (paper strips, not stock)' }
+const isIgnoredProduct = (id) => Boolean(id && IGNORED_PRODUCTS[String(id).split('/').pop()])
 const PRODUCT_FIELDS = `id title status productType
   collections(first: 20) { nodes { title } }
   variants(first: 100) { nodes { id title sku barcode price selectedOptions { name value } } }`
@@ -73,7 +81,7 @@ async function knownOil(tq, unit, product, sku) {
 async function syncProduct(tq, product, { userId = null } = {}) {
   const out = { created: [], updated: [], issues: [], unchanged: 0, ignored: false }
   const units = [...new Set(product.collections.nodes.map((c) => COLLECTIONS[c.title.trim()]).filter(Boolean))]
-  if (units.length === 0) {
+  if (units.length === 0 || isIgnoredProduct(product.id)) {
     // Not a Library / Atelier / Archive product (bundles, samples, services): not ours to manage.
     await tq(`DELETE FROM muse_shopify_pending WHERE shopify_product_id = $1`, [product.id])
     out.ignored = true
@@ -109,6 +117,9 @@ async function syncProduct(tq, product, { userId = null } = {}) {
     const sku = (v.sku || '').trim()
     const format = variantFormat(unit, product, v)
     if (!sku) {
+      // A draft is marketing preparing or testing something ("Room Spray (Copy)",
+      // owner 7 Dec): it cannot be sold, so a missing SKU there is not yet a problem.
+      if (product.status === 'DRAFT') continue
       await recordIssue(tq, product, v, unit, format, 'No SKU on the store')
       out.issues.push({ title: `${product.title} / ${v.title}`, reason: 'no SKU' })
       continue
@@ -136,8 +147,8 @@ async function syncProduct(tq, product, { userId = null } = {}) {
       // shown on the panel and not copied. A real barcode (EAN digits) is copied.
       let barcode = v.barcode || p.barcode
       if (v.barcode && v.barcode !== sku && MUSE_CODE.test(v.barcode)) {
-        await recordIssue(tq, product, v, unit, format, `Barcode on the store is "${v.barcode}", another product's SKU — fix it on the store`)
-        out.issues.push({ title: `${product.title} / ${v.title}`, sku, reason: 'barcode is another product\'s SKU' })
+        await recordIssue(tq, product, v, unit, format, `Barcode on the store is "${v.barcode}", not this variant's own code (${sku}) — fix it on the store`)
+        out.issues.push({ title: `${product.title} / ${v.title}`, sku, reason: 'barcode is not this variant\'s own code' })
         barcode = p.barcode
       }
       const want = { name: name || p.name, barcode, price: num(v.price) ?? num(p.price), archived: archivedOnStore }
@@ -318,4 +329,4 @@ async function linkFormat(tq, { collection, formatName, masterId, userId }) {
     [userId, masterId, m.product_code, JSON.stringify({ collection, format_name: formatName })])
 }
 
-module.exports = { syncProduct, syncProductById, syncAll, fetchAllProducts, linkFragrance, linkFormat, variantFormat, libraryNumber, codeSuffix }
+module.exports = { isIgnoredProduct, syncProduct, syncProductById, syncAll, fetchAllProducts, linkFragrance, linkFormat, variantFormat, libraryNumber, codeSuffix }

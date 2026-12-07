@@ -9,6 +9,7 @@ const { adjustProductStock } = require('../services/stock-service')
 const { computeFinishedGoodBom, buildLineComponents, isCandleType } = require('../services/bom-builder')
 const { consumeFragranceOil } = require('../services/fragrance-library')
 const { setOrderStatus } = require('../services/order-status')
+const { isIgnoredProduct } = require('../services/muse-catalog-sync')
 
 const processingOrders = new Set()
 const processingFulfillments = new Set()
@@ -154,6 +155,7 @@ async function planLinesFromShopifyOrder(tq, body) {
     const qty = parseInt(li.quantity, 10) || 0;
     const title = li.title || li.name || '(untitled)';
     if (qty <= 0) continue;
+    if (isIgnoredProduct(li.product_id)) continue; // not stock (paper samples): see IGNORED_PRODUCTS
     if (!sku) { unmatched.push({ reason: 'no_sku', title, qty, ...shape(li) }); continue; }
     if (SERVICE_SKUS[sku]) { services.push({ sku, label: SERVICE_SKUS[sku], qty }); continue; }
 
@@ -390,6 +392,7 @@ async function smFulfillmentHandler(req, res, topic, body) {
         const qty = parseInt(li.quantity, 10) || 0;
         const title = li.title || li.name || '(untitled)';
         if (qty <= 0) continue; // nothing shipped on this line — genuinely nothing to do
+        if (isIgnoredProduct(li.product_id)) continue; // not stock (paper samples): see IGNORED_PRODUCTS
         if (!sku) {
           // The SKU is the ONLY join to our catalogue. Without it the goods have
           // left the building and no stock moved. This used to `continue`

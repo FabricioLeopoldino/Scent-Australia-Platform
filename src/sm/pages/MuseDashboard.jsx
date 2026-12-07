@@ -456,7 +456,7 @@ function NewFromShopify({ addToast }) {
   return (
     <div style={{ marginBottom: 24 }}>
       {pending.length > 0 && (
-        <Card title="New from Shopify — link the fragrance" color="#fbbf24" icon={<AlertTriangle size={14} />}>
+        <Card title={pending.some((r) => r.reason === 'Link the fragrance' || r.reason.startsWith('Format "')) ? 'New from Shopify — link here' : 'New from Shopify — fix on the store'} color="#fbbf24" icon={<AlertTriangle size={14} />}>
           <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 14, lineHeight: 1.6 }}>
             These came from the MUSE store. Name, SKU, barcode and price come from Shopify;
             here you only say <strong>which oil</strong> and <strong>which bill of materials</strong>.
