@@ -10,7 +10,7 @@
 // beside it as information and the D1 warning; History & Activity.
 //
 // Runs against a SERVER at REGRESSION_BASE and REFUSES any database but the
-// Neon branch sectors-dev (endpoint ep-green-sun-): there is no override.
+// test copy (scripts/lib/test-copy.js, TEST_DB_HOST_PREFIX): there is no override.
 // The server's database is checked too: the test users are written here and
 // then log in THROUGH the server, so a server on another database fails the
 // login before anything is written.
@@ -23,12 +23,13 @@ import pkg from 'pg';
 import bcrypt from 'bcryptjs';
 import { createRequire } from 'node:module';
 import { SHOPIFY_PRODUCT_CREATION_BLOCKED, SHOPIFY_BLOCK_MESSAGE } from '../shared/shopify-block.js';
+import { isTestCopy } from './lib/test-copy.js';
 const require = createRequire(import.meta.url);
 const { Pool } = pkg;
 
 const DB_URL = process.env.PLATFORM_DATABASE_URL || '';
-if (!DB_URL.includes('ep-green-sun-')) {
-  console.error('Refusing: PLATFORM_DATABASE_URL is not the sectors-dev branch (ep-green-sun-).');
+if (!isTestCopy(DB_URL)) {
+  console.error('Refusing: PLATFORM_DATABASE_URL is not the sectors-dev branch (TEST_DB_HOST_PREFIX in .env).');
   process.exit(1);
 }
 const BASE = process.env.REGRESSION_BASE || 'http://localhost:3000';

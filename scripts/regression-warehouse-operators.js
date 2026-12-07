@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import jwt from 'jsonwebtoken';
 import pkg from 'pg';
+import { isTestCopy } from './lib/test-copy.js';
 const { Pool } = pkg;
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -31,8 +32,8 @@ const TAG = `ZZOP_${Date.now()}`;
 // These boot their own server, and a server runs its startup migrations: on the
 // live database that would apply unreleased migrations early. Test copy only,
 // as regression-sa.js (added 5 Nov 2026: dotenv above reads the LIVE url).
-if (!(process.env.PLATFORM_DATABASE_URL || '').includes('ep-green-sun-') && process.env.REGRESSION_ALLOW_PRODUCTION !== '1') {
-  console.error('Refusing: PLATFORM_DATABASE_URL is not the sectors-dev branch (ep-green-sun-). Set REGRESSION_ALLOW_PRODUCTION=1 to override.');
+if (!isTestCopy((process.env.PLATFORM_DATABASE_URL || ''))) {
+  console.error('Refusing: PLATFORM_DATABASE_URL is not the sectors-dev branch (TEST_DB_HOST_PREFIX in .env).');
   process.exit(1);
 }
 const sa = new Pool({

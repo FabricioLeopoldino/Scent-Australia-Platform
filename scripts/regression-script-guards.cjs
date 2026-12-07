@@ -65,9 +65,10 @@ const WRITES_DB = /\b(DELETE\s+FROM\s+\w|TRUNCATE\s+(TABLE\s+)?\w|UPDATE\s+\w+\s
 // check-muse-launch-readiness.mjs, which is read-only (verified: no mutation,
 // no SQL write anywhere in it).
 const WRITES_SHOPIFY = /\bmutation\s|productVariantsBulk|productUpdate|productSet\b|productCreate|inventorySetQuantities|\b(draft_)?orders\.json|\/variants\/\d+\.json/i;
-// includes('ep-green-sun-') (5 Nov 2026): the test-copy guard. A suite carrying it
+// isTestCopy() (scripts/lib/test-copy.js; a hard-coded host check from 5 Nov to 8 Dec 2026):
+// the test-copy guard. A suite carrying it
 // exits before it can open the live database at all, so it cannot write there.
-const GUARDED = /--apply|--commit|CLEANUP_DATABASE_URL|assertStoreNotLive|ROLLBACK|REFUSING TO RUN|process\.exit\(2\)|includes\('ep-green-sun-'\)/;
+const GUARDED = /--apply|--commit|CLEANUP_DATABASE_URL|assertStoreNotLive|ROLLBACK|REFUSING TO RUN|process\.exit\(2\)|isTestCopy\(/;
 // Offline by content: the store is the literal 'stub', fetch is replaced, and no
 // database is opened — so a mutation name in it is a fake's answer, not a write.
 // (regression-shopify-product-pattern.js, P7, matched only through its stub.)
@@ -255,7 +256,10 @@ const OFFLINE_STUB = (src) => /SHOP_DOMAIN = 'stub'/.test(src) && /globalThis\.f
   // A guard test must never invoke the guarded thing against production. The
   // guard is now exercised directly in a child process — process.exit(2) has to
   // be observable — and the scripts are only checked structurally, above.
-  {
+  // GitHub's check (no .env, no database) cannot ask the live database, so this
+  // one check runs on a developer machine only; the structural checks run everywhere.
+  if (!process.env.PLATFORM_DATABASE_URL) console.log('  skip  assertStoreNotLive against the live database — no database here (CI)');
+  else {
     const harness = `
       process.env.PLATFORM_DATABASE_URL = ${JSON.stringify(process.env.PLATFORM_DATABASE_URL || '')};
       require(${JSON.stringify(join(SCRIPTS, 'lib/live-store-guard.cjs'))})
@@ -342,9 +346,25 @@ const OFFLINE_STUB = (src) => /SHOP_DOMAIN = 'stub'/.test(src) && /globalThis\.f
     .filter((f) => f !== 'regression-webhook-lazy-connect.js')
     .filter((f) => /server\/index\.js/.test(stripComments(readFileSync(join(SCRIPTS, f), 'utf8'))));
   // Comments stripped: a guard that was commented out must not count (code review, 5 Nov).
-  const bootersUnguarded = booters.filter((f) => !/includes\('ep-green-sun-'\)/.test(stripComments(readFileSync(join(SCRIPTS, f), 'utf8'))));
+  const bootersUnguarded = booters.filter((f) => !/isTestCopy\(/.test(stripComments(readFileSync(join(SCRIPTS, f), 'utf8'))));
   check(booters.length > 0 && bootersUnguarded.length === 0,
     `all ${booters.length} server-booting suites carry the test-copy guard`, bootersUnguarded.join(', '));
+
+  // One definition of the test copy, and no way round it (8 Dec 2026, reliability plan phase 3).
+  console.log('\nThe test-copy check refuses the live database, always');
+  const { isTestCopy } = require('./lib/test-copy.js');
+  const saved = process.env.TEST_DB_HOST_PREFIX;
+  process.env.TEST_DB_HOST_PREFIX = 'ep-green-sun-';
+  check(isTestCopy('postgres://u@ep-green-sun-1.neon.tech/db') && !isTestCopy('postgres://u@ep-cold-fog-1.neon.tech/db') && !isTestCopy(''),
+    'test copy accepted, live and empty refused');
+  process.env.TEST_DB_HOST_PREFIX = 'ep-cold-fog-';
+  check(!isTestCopy('postgres://u@ep-cold-fog-1.neon.tech/db'), 'live refused even when the prefix is mis-set to it');
+  process.env.TEST_DB_HOST_PREFIX = '';
+  check(!isTestCopy('postgres://u@ep-green-sun-1.neon.tech/db'), 'no prefix set → nothing is the test copy');
+  if (saved === undefined) delete process.env.TEST_DB_HOST_PREFIX; else process.env.TEST_DB_HOST_PREFIX = saved;
+  const overrides = readdirSync(SCRIPTS).filter((f) => /\.(c?js|mjs)$/.test(f) && f !== 'regression-script-guards.cjs')
+    .filter((f) => /REGRESSION_ALLOW_PRODUCTION/.test(stripComments(readFileSync(join(SCRIPTS, f), 'utf8'))));
+  check(overrides.length === 0, 'no script keeps the old "run on live anyway" override', overrides.join(', '));
 
   // Start-up runs on every deploy, against LIVE. A seed there that UPDATEs on
   // conflict silently undoes what someone set on screen: the supplier seed reset

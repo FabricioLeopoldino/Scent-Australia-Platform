@@ -1,0 +1,36 @@
+# Checks every pull request before it can be merged (PLAN_PLATFORM_RELIABILITY.md,
+# phase 3). No database and no secrets here: the front end must build, every
+# server and script file must parse, and the tests that need no database must
+# pass. The database suites run on the test copy (scripts/preflight.cjs --full).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Front end builds
+        run: npm run build
+      - name: Every server, shared and script file parses
+        run: |
+          set -e
+          find server shared scripts -type f \( -name '*.js' -o -name '*.cjs' -o -name '*.mjs' \) -print0 \
+            | xargs -0 -n1 node --check
+      - name: Tests that need no database
+        run: |
+          set -e
+          node scripts/regression-script-guards.cjs
+          node scripts/regression-warehouse-hours.js
+          node scripts/regression-shopify-product-pattern.js
+          node scripts/regression-webhook-lazy-connect.js

@@ -15,11 +15,12 @@
 // --apply adds only what is missing (ON CONFLICT DO NOTHING); it never edits
 // or removes a registration somebody made.
 import 'dotenv/config';
+import { isTestCopy } from './lib/test-copy.js';
 
 const url = process.env.PLATFORM_DATABASE_URL || '';
 const apply = process.argv.includes('--apply');
-if (!url.includes('ep-green-sun-') && !process.argv.includes('--production')) {
-  console.error('Refusing: PLATFORM_DATABASE_URL is not the sectors-dev branch (ep-green-sun-). Pass --production as well to run it elsewhere.');
+if (!isTestCopy(url) && !process.argv.includes('--production')) {
+  console.error('Refusing: PLATFORM_DATABASE_URL is not the sectors-dev branch (TEST_DB_HOST_PREFIX in .env). Pass --production as well to run it elsewhere.');
   process.exit(1);
 }
 

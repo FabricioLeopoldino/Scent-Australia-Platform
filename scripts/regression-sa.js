@@ -14,12 +14,13 @@ import 'dotenv/config';
 import crypto from 'crypto';
 import pkg from 'pg';
 import bcrypt from 'bcryptjs';
+import { isTestCopy } from './lib/test-copy.js';
 const { Pool } = pkg;
 
 // It writes to stock and compares every product before/after: the Neon branch
 // sectors-dev only, unless the person running it says otherwise on purpose.
-if (!(process.env.PLATFORM_DATABASE_URL || '').includes('ep-green-sun-') && process.env.REGRESSION_ALLOW_PRODUCTION !== '1') {
-  console.error('Refusing: PLATFORM_DATABASE_URL is not the sectors-dev branch (ep-green-sun-). Set REGRESSION_ALLOW_PRODUCTION=1 to override.');
+if (!isTestCopy((process.env.PLATFORM_DATABASE_URL || ''))) {
+  console.error('Refusing: PLATFORM_DATABASE_URL is not the sectors-dev branch (TEST_DB_HOST_PREFIX in .env).');
   process.exit(1);
 }
 
