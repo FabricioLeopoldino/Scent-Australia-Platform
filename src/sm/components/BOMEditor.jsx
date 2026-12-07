@@ -255,6 +255,9 @@ export default function BOMEditor({ productCode, master = {}, clientId, onChange
                 <option value="core">Core</option>
                 <option value="packing">Packing</option>
                 <option value="labeling">Labeling</option>
+                {/* Both boxes go in the recipe; the order's box colour picks one (bom-builder.js). */}
+                <option value="box_white">White box</option>
+                <option value="box_black">Black box</option>
               </select>
             </div>
           </div>
@@ -323,6 +326,11 @@ export default function BOMEditor({ productCode, master = {}, clientId, onChange
                       <option value="core">Core</option>
                       <option value="packing">Packing</option>
                       <option value="labeling">Labeling</option>
+                      <option value="box_white">White box</option>
+                      <option value="box_black">Black box</option>
+                {/* Both boxes go in the recipe; the order's box colour picks one (bom-builder.js). */}
+                <option value="box_white">White box</option>
+                <option value="box_black">Black box</option>
                     </select>
                     <button onClick={() => saveEdit(e)} disabled={savingEdit} style={{ ...btnPrimary, padding: '5px 10px' }}>Save</button>
                     <button onClick={() => setEditingId(null)} style={{ ...btnCancel, padding: '5px 10px' }}>X</button>
