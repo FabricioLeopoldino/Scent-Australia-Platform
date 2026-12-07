@@ -20,15 +20,15 @@
 //   PLATFORM_DATABASE_URL=<sectors-dev> node scripts/supplier-cleanup.mjs            # dry run
 //   PLATFORM_DATABASE_URL=<sectors-dev> node scripts/supplier-cleanup.mjs --apply    # writes
 //
-// Refuses any database but the test copy (ep-old-water-) unless --production is
+// Refuses any database but the test copy (ep-green-sun-) unless --production is
 // passed too. One transaction: all of it or none of it.
 import 'dotenv/config';
 import { supplierKey } from '../shared/supplier-names.js';
 
 const url = process.env.PLATFORM_DATABASE_URL || '';
 const APPLY = process.argv.includes('--apply');
-if (!url.includes('ep-old-water-') && !process.argv.includes('--production')) {
-  console.error('Refusing: PLATFORM_DATABASE_URL is not the test copy (ep-old-water-). Pass --production as well to run it on live.');
+if (!url.includes('ep-green-sun-') && !process.argv.includes('--production')) {
+  console.error('Refusing: PLATFORM_DATABASE_URL is not the test copy (ep-green-sun-). Pass --production as well to run it on live.');
   process.exit(1);
 }
 

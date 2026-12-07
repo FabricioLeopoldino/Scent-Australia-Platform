@@ -37,7 +37,7 @@ import pkg from 'pg';
 const APPLY = process.argv.includes('--apply');
 const LIVE = process.argv.includes('--production');
 const url = (LIVE ? process.env.PLATFORM_DATABASE_URL : process.env.SECTORS_DEV_DATABASE_URL) || '';
-if (LIVE ? !url.includes('ep-cold-fog-') : !url.includes('ep-old-water-')) {
+if (LIVE ? !url.includes('ep-cold-fog-') : !url.includes('ep-green-sun-')) {
   console.error(`Refusing: the ${LIVE ? 'live' : 'test copy'} database URL is not the expected one.`);
   process.exit(1);
 }

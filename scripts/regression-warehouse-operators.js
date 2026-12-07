@@ -31,8 +31,8 @@ const TAG = `ZZOP_${Date.now()}`;
 // These boot their own server, and a server runs its startup migrations: on the
 // live database that would apply unreleased migrations early. Test copy only,
 // as regression-sa.js (added 5 Nov 2026: dotenv above reads the LIVE url).
-if (!(process.env.PLATFORM_DATABASE_URL || '').includes('ep-old-water-') && process.env.REGRESSION_ALLOW_PRODUCTION !== '1') {
-  console.error('Refusing: PLATFORM_DATABASE_URL is not the sectors-dev branch (ep-old-water-). Set REGRESSION_ALLOW_PRODUCTION=1 to override.');
+if (!(process.env.PLATFORM_DATABASE_URL || '').includes('ep-green-sun-') && process.env.REGRESSION_ALLOW_PRODUCTION !== '1') {
+  console.error('Refusing: PLATFORM_DATABASE_URL is not the sectors-dev branch (ep-green-sun-). Set REGRESSION_ALLOW_PRODUCTION=1 to override.');
   process.exit(1);
 }
 const sa = new Pool({
