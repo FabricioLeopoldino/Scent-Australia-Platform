@@ -33,11 +33,12 @@
 // The test copy is read from SECTORS_DEV_DATABASE_URL; live from PLATFORM_DATABASE_URL.
 import 'dotenv/config';
 import pkg from 'pg';
+import { isTestCopy, isLiveDb } from './lib/test-copy.js';
 
 const APPLY = process.argv.includes('--apply');
 const LIVE = process.argv.includes('--production');
 const url = (LIVE ? process.env.PLATFORM_DATABASE_URL : process.env.SECTORS_DEV_DATABASE_URL) || '';
-if (LIVE ? !url.includes('ep-cold-fog-') : !url.includes('ep-green-sun-')) {
+if (LIVE ? !isLiveDb(url) : !isTestCopy(url)) {
   console.error(`Refusing: the ${LIVE ? 'live' : 'test copy'} database URL is not the expected one.`);
   process.exit(1);
 }

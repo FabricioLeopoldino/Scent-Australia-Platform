@@ -20,10 +20,11 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import pkg from 'pg';
+import { isTestCopy } from './lib/test-copy.js';
 
 // Test copy only: this suite boots a server, and a server runs its migrations.
-if (!(process.env.PLATFORM_DATABASE_URL || '').includes('ep-green-sun-') && process.env.REGRESSION_ALLOW_PRODUCTION !== '1') {
-  console.error('Refusing: PLATFORM_DATABASE_URL is not the sectors-dev branch (ep-green-sun-). Set REGRESSION_ALLOW_PRODUCTION=1 to override.');
+if (!isTestCopy((process.env.PLATFORM_DATABASE_URL || ''))) {
+  console.error('Refusing: PLATFORM_DATABASE_URL is not the sectors-dev branch (TEST_DB_HOST_PREFIX in .env).');
   process.exit(1);
 }
 const { Pool } = pkg;

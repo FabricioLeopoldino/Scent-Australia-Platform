@@ -17,11 +17,12 @@
 // passed too. Reads Shopify, never writes to it.
 import 'dotenv/config';
 import { readIncomingPurchaseOrders, costPerMl } from '../server/sa/shopify-purchase-orders.js';
+import { isTestCopy } from './lib/test-copy.js';
 
 const url = process.env.PLATFORM_DATABASE_URL || '';
 const APPLY = process.argv.includes('--apply');
-if (!url.includes('ep-green-sun-') && !process.argv.includes('--production')) {
-  console.error('Refusing: PLATFORM_DATABASE_URL is not the sectors-dev branch (ep-green-sun-). Pass --production as well to run it elsewhere.');
+if (!isTestCopy(url) && !process.argv.includes('--production')) {
+  console.error('Refusing: PLATFORM_DATABASE_URL is not the sectors-dev branch (TEST_DB_HOST_PREFIX in .env). Pass --production as well to run it elsewhere.');
   process.exit(1);
 }
 

@@ -5,7 +5,8 @@
 require('dotenv').config({ quiet: true })
 const assert = require('node:assert/strict')
 const url = process.env.SECTORS_DEV_DATABASE_URL || ''
-if (!url.includes('ep-green-sun-')) { console.error('Refusing: SECTORS_DEV_DATABASE_URL is not the test copy (ep-green-sun-).'); process.exit(2) }
+const { isTestCopy } = require('./lib/test-copy.js')
+if (!isTestCopy(url)) { console.error('Refusing: SECTORS_DEV_DATABASE_URL is not the test copy (TEST_DB_HOST_PREFIX in .env).'); process.exit(2) }
 process.env.PLATFORM_DATABASE_URL = url
 const { pool } = require('../server/sm/db')
 const sync = require('../server/sm/services/muse-catalog-sync')

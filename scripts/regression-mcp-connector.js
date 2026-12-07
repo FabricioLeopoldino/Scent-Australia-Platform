@@ -27,11 +27,12 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { getStockStatus, lowStockAlertItems } from '../src/sa/utils/stockStatus.js';
 import { getJwtSecret } from '../server/platform/auth.js';
+import { isTestCopy } from './lib/test-copy.js';
 
 // Test copy only (5 Nov 2026). This suite boots its own server, and a server runs
 // its startup migrations; dotenv above reads the LIVE url. Same guard as regression-sa.js.
-if (!(process.env.PLATFORM_DATABASE_URL || '').includes('ep-green-sun-') && process.env.REGRESSION_ALLOW_PRODUCTION !== '1') {
-  console.error('Refusing: PLATFORM_DATABASE_URL is not the sectors-dev branch (ep-green-sun-). Set REGRESSION_ALLOW_PRODUCTION=1 to override.');
+if (!isTestCopy((process.env.PLATFORM_DATABASE_URL || ''))) {
+  console.error('Refusing: PLATFORM_DATABASE_URL is not the sectors-dev branch (TEST_DB_HOST_PREFIX in .env).');
   process.exit(1);
 }
 
