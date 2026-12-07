@@ -327,7 +327,9 @@ export default function MuseProducts() {
           availableFragrances={availableFragrances}
           addFragId={addFragId}
           setAddFragId={setAddFragId}
-          canAdd={canCreate}
+          // Products come from the Shopify store now, all three collections
+          // (PRD_MUSE_SHOPIFY_CATALOG.md); a format is still created here.
+          canAdd={false}
           onAddFragrance={handleAddFragrance}
           addingFragrance={addingFragrance}
           onRemoveFragrance={handleRemoveFragrance}

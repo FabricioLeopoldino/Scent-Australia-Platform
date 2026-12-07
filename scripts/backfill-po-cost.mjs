@@ -20,8 +20,8 @@ import { readIncomingPurchaseOrders, costPerMl } from '../server/sa/shopify-purc
 
 const url = process.env.PLATFORM_DATABASE_URL || '';
 const APPLY = process.argv.includes('--apply');
-if (!url.includes('ep-old-water-') && !process.argv.includes('--production')) {
-  console.error('Refusing: PLATFORM_DATABASE_URL is not the sectors-dev branch (ep-old-water-). Pass --production as well to run it elsewhere.');
+if (!url.includes('ep-green-sun-') && !process.argv.includes('--production')) {
+  console.error('Refusing: PLATFORM_DATABASE_URL is not the sectors-dev branch (ep-green-sun-). Pass --production as well to run it elsewhere.');
   process.exit(1);
 }
 

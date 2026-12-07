@@ -436,6 +436,48 @@ async function runStartupMigrations() {
     )
   `)
 
+  // MUSE catalogue from Shopify (PRD_MUSE_SHOPIFY_CATALOG.md, 7 Dec 2026).
+  // A store format name → the format master whose bill of materials it uses,
+  // per collection. Seeded with every format the store had on 7 Dec; a new one
+  // is linked once on the "New from Shopify" panel and remembered here.
+  await query(`
+    CREATE TABLE IF NOT EXISTS muse_format_map (
+      collection VARCHAR(20) NOT NULL,
+      format_name VARCHAR(100) NOT NULL,
+      master_product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      PRIMARY KEY (collection, format_name)
+    )
+  `)
+  await query(`
+    INSERT INTO muse_format_map (collection, format_name, master_product_id)
+    SELECT s.collection, s.format_name, p.id
+      FROM (VALUES ('library','Travel Spray','TS10'), ('library','Room Spray','RS100'), ('library','Reed Diffuser','RD200'),
+                   ('library','50ml Aere Diffuser Refill','RF50'),
+                   ('atelier','Room Spray','ATL_RS100'), ('atelier','Reed Diffuser','ATL_RD200'), ('atelier','Travel Spray','ATL_TS10'),
+                   ('atelier','Candle','ATL_CA200'),
+                   ('archive','Reed Diffuser','ARC_RD200'), ('archive','Room Spray','ARC_RS100'), ('archive','Candle','ARC_CA300')
+           ) AS s(collection, format_name, code)
+      JOIN products p ON p.product_code = s.code AND p.is_master
+    ON CONFLICT DO NOTHING
+  `)
+  // What the store sent that the platform could not take without a person:
+  // a fragrance to link, a format to link, no SKU, a duplicate SKU. A row is
+  // removed as soon as its cause is gone.
+  await query(`
+    CREATE TABLE IF NOT EXISTS muse_shopify_pending (
+      shopify_variant_id VARCHAR(80) PRIMARY KEY,
+      shopify_product_id VARCHAR(80) NOT NULL,
+      product_title VARCHAR(255),
+      variant_title VARCHAR(255),
+      sku VARCHAR(100),
+      collection VARCHAR(40),
+      format_name VARCHAR(100),
+      reason TEXT NOT NULL,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    )
+  `)
+
   // Indexes for new tables
   await query(`CREATE INDEX IF NOT EXISTS idx_products_segment ON products(segment) WHERE segment IS NOT NULL`)
   await query(`CREATE INDEX IF NOT EXISTS idx_products_master_lookup ON products(segment, product_code, client_id) WHERE is_master = true`)

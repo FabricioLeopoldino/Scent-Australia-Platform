@@ -10,7 +10,7 @@
 // beside it as information and the D1 warning; History & Activity.
 //
 // Runs against a SERVER at REGRESSION_BASE and REFUSES any database but the
-// Neon branch sectors-dev (endpoint ep-old-water-): there is no override.
+// Neon branch sectors-dev (endpoint ep-green-sun-): there is no override.
 // The server's database is checked too: the test users are written here and
 // then log in THROUGH the server, so a server on another database fails the
 // login before anything is written.
@@ -27,8 +27,8 @@ const require = createRequire(import.meta.url);
 const { Pool } = pkg;
 
 const DB_URL = process.env.PLATFORM_DATABASE_URL || '';
-if (!DB_URL.includes('ep-old-water-')) {
-  console.error('Refusing: PLATFORM_DATABASE_URL is not the sectors-dev branch (ep-old-water-).');
+if (!DB_URL.includes('ep-green-sun-')) {
+  console.error('Refusing: PLATFORM_DATABASE_URL is not the sectors-dev branch (ep-green-sun-).');
   process.exit(1);
 }
 const BASE = process.env.REGRESSION_BASE || 'http://localhost:3000';

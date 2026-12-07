@@ -226,10 +226,10 @@ const sh = (c) => {
   // at production — dotenv's default — that is the 14 Aug 2026 incident below. The
   // read-only checks above stay on whatever database is set; this part needs the
   // test copy (5 Nov 2026). Run it with PLATFORM_DATABASE_URL = the sectors-dev url.
-  if (FULL && !(process.env.PLATFORM_DATABASE_URL || '').includes('ep-old-water-')) {
+  if (FULL && !(process.env.PLATFORM_DATABASE_URL || '').includes('ep-green-sun-')) {
     head('6. Every regression');
     fail('--full refused: it boots a server and runs suites that write',
-      'set PLATFORM_DATABASE_URL to the test copy (ep-old-water-) to run them');
+      'set PLATFORM_DATABASE_URL to the test copy (ep-green-sun-) to run them');
   } else if (FULL) {
     head('6. Every regression');
     // Several suites talk to a running server over HTTP and do NOT boot one.
