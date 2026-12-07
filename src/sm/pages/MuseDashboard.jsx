@@ -447,7 +447,7 @@ function NewFromShopify({ addToast }) {
     finally { setBusy(false) }
   }
   const checkStore = () => run(() => axios.post('/api/muse-catalog/check-store', {}, api()),
-    (d) => `Store read: ${d.products} products, ${d.created.length} new, ${d.updated} updated, ${d.issues} need a look`)
+    (d) => `Store read: ${d.products} products, ${d.created.length} new, ${d.updated} updated, ${d.archived} archived, ${d.issues} need a look`)
 
   // One card per Shopify product (a Library or Archive fragrance; an Atelier format).
   const groups = {}

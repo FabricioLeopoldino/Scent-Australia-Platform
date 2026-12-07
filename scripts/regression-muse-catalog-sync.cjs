@@ -98,6 +98,10 @@ const product = (n, title, collection, variants, extra = {}) => ({ id: gid('Prod
     await sync.syncProduct(tq, lib)
     ok((await prod('Muse_RD99991')).archived === true, 'archived, not deleted')
 
+    console.log('10. Day zero: a store read that comes back empty archives nothing')
+    const empty = await sync.syncAll({ dryRun: true, products: [] })
+    ok(empty.archived.length === 0 && empty.issues.some((i) => /too many to archive/.test(i.reason)), 'guard holds, nothing archived')
+
     console.log(`\nALL ${pass} CHECKS PASS`)
   } finally {
     await tq('ROLLBACK'); c.release(); await pool.end()

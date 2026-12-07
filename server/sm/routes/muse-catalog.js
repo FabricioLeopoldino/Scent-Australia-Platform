@@ -45,7 +45,7 @@ router.post('/muse-catalog/link-format', auth, requireRole('admin', 'root'), asy
 router.post('/muse-catalog/check-store', auth, requireRole('admin', 'root'), async (req, res) => {
   try {
     const r = await sync.syncAll({ dryRun: !!(req.body && req.body.dry_run), userId: req.user.id })
-    res.json({ products: r.products, created: r.created, updated: r.updated.length, unchanged: r.unchanged, issues: r.issues.length })
+    res.json({ products: r.products, created: r.created, updated: r.updated.length, unchanged: r.unchanged, archived: r.archived.length, issues: r.issues.length })
   } catch (e) { fail(res, e) }
 })
 

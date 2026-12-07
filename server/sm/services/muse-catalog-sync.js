@@ -257,6 +257,31 @@ async function syncAll({ dryRun = false, userId = null, products = null } = {}) 
       const r = await syncProduct(tq, p, { userId })
       total.created.push(...r.created); total.updated.push(...r.updated); total.issues.push(...r.issues); total.unchanged += r.unchanged
     }
+    // "Day zero" (owner, 7 Dec 2026): the platform's MUSE catalogue is the store's.
+    // A Library / Atelier / Archive product whose SKU the store no longer has is
+    // archived — never deleted, its history stays. One that still holds finished
+    // stock is not archived: it is listed, because those units are real.
+    const onStore = list.flatMap((p) => p.variants.nodes.map((v) => (v.sku || '').trim())).filter(Boolean)
+    total.archived = []
+    const gone = (await tq(`SELECT id, sku, name, current_stock FROM products
+                             WHERE segment = 'MUSE' AND NOT is_master AND category = 'FINISHED_GOOD' AND NOT COALESCE(archived,false)
+                               AND business_unit IN ('library','atelier','archive') AND NOT (COALESCE(sku,'') = ANY($1))`, [onStore])).rows
+    // A store read that came back short (a renamed collection, an API hiccup) must
+    // not empty the catalogue: past a handful, nothing is archived and it is said.
+    if (gone.length > 25) {
+      total.issues.push({ title: `${gone.length} platform products`, reason: 'not found on the store — too many to archive automatically, nothing archived; check the store collections' })
+      gone.length = 0
+    }
+    for (const g of gone) {
+      if (Number(g.current_stock) !== 0) {
+        total.issues.push({ title: g.name, sku: g.sku, reason: `not on the store but holds ${Number(g.current_stock)} unit(s) — left active` })
+        continue
+      }
+      await tq(`UPDATE products SET archived = true WHERE id = $1`, [g.id])
+      await tq(`INSERT INTO audit_log (user_id, action, entity_type, entity_id, entity_name, details) VALUES ($1,'muse_shopify_product_archived','product',$2,$3,$4)`,
+        [userId, g.id, g.sku || g.name, JSON.stringify({ reason: 'not on the MUSE store (day zero / full store read)' })])
+      total.archived.push({ sku: g.sku, name: g.name })
+    }
     await client.query(dryRun ? 'ROLLBACK' : 'COMMIT')
     return total
   } catch (e) {
