@@ -8,6 +8,7 @@ import { fmtDate, fmt } from '../utils/date.js'
 import MuseHeader from '../components/MuseHeader.jsx'
 import { inCollection } from '../collection.js'
 import GlowingEffect from '../components/GlowingEffect.jsx'
+import SearchSelect from '../components/SearchSelect.jsx'
 
 function api() { return { headers: { Authorization: `Bearer ${localStorage.getItem('platform_token')}` } } }
 
@@ -130,6 +131,8 @@ Say why, so the record shows it — for example "marketing test" or "raised by h
           color={negative.length ? '#f87171' : lowStock.length > 0 ? '#fbbf24' : '#4ade80'}
           icon={<AlertTriangle size={16} />} onClick={() => navigate('/muse-stock')} />
       </div>
+
+      <NewFromShopify addToast={addToast} />
 
       {/* An order the store accepted and the platform could not read. Above
           everything, including waiting-to-ship: that list has a customer
@@ -412,6 +415,112 @@ function StatCard({ label, value, subValue, color, icon, onClick }) {
       </div>
       <div className="kpi-num" style={{ fontSize: 34 }}>{value}</div>
       {subValue && <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 8 }}>{subValue}</div>}
+    </div>
+  )
+}
+
+// What the MUSE store sent that needs a person (PRD_MUSE_SHOPIFY_CATALOG.md).
+// Shopify owns the product; the platform links only the fragrance (oil) and
+// the format (bill of materials). Hidden when nothing waits.
+function NewFromShopify({ addToast }) {
+  const [pending, setPending] = useState([])
+  const [masters, setMasters] = useState([])
+  const [oils, setOils]       = useState([])
+  const [pick, setPick]       = useState({})   // group key → chosen oil / master id
+  const [busy, setBusy]       = useState(false)
+
+  async function load() {
+    try {
+      const [p, f] = await Promise.all([
+        axios.get('/api/muse-catalog/pending', api()),
+        axios.get('/api/fragrance-library', { ...api(), params: { segment: 'MUSE' } }),
+      ])
+      setPending(p.data.pending || []); setMasters(p.data.masters || []); setOils(f.data || [])
+    } catch { /* the rest of the dashboard must not fail with this panel */ }
+  }
+  useEffect(() => { load() }, [])
+
+  async function run(fn, ok) {
+    setBusy(true)
+    try { const r = await fn(); addToast(ok(r.data), 'success'); await load() }
+    catch (e) { addToast(e.response?.data?.error || 'It did not work', 'error') }
+    finally { setBusy(false) }
+  }
+  const checkStore = () => run(() => axios.post('/api/muse-catalog/check-store', {}, api()),
+    (d) => `Store read: ${d.products} products, ${d.created.length} new, ${d.updated} updated, ${d.issues} need a look`)
+
+  // One card per Shopify product (a Library or Archive fragrance; an Atelier format).
+  const groups = {}
+  for (const r of pending) (groups[r.shopify_product_id] ||= { ...r, rows: [] }).rows.push(r)
+
+  return (
+    <div style={{ marginBottom: 24 }}>
+      {pending.length > 0 && (
+        <Card title="New from Shopify — link the fragrance" color="#fbbf24" icon={<AlertTriangle size={14} />}>
+          <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 14, lineHeight: 1.6 }}>
+            These came from the MUSE store. Name, SKU, barcode and price come from Shopify;
+            here you only say <strong>which oil</strong> and <strong>which bill of materials</strong>.
+            A sale of a product without its oil is recorded but consumes nothing.
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {Object.values(groups).map((g) => {
+              const needsOil = g.rows.some((r) => r.reason === 'Link the fragrance')
+              const formatRows = g.rows.filter((r) => r.reason.startsWith('Format "'))
+              const others = g.rows.filter((r) => r.reason !== 'Link the fragrance' && !r.reason.startsWith('Format "'))
+              const k = g.shopify_product_id
+              return (
+                <div key={k} style={{ padding: '12px 14px', background: 'var(--surface-2)', border: '1px solid rgba(251,191,36,0.35)', borderRadius: 8 }}>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>
+                    {g.product_title} <span style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase', marginLeft: 6 }}>{g.collection}</span>
+                  </div>
+                  {needsOil && (
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8 }}>
+                      <span style={{ fontSize: 11, color: 'var(--text-muted)', minWidth: 160 }}>
+                        Fragrance for {g.rows.filter((r) => r.reason === 'Link the fragrance').map((r) => r.sku).join(', ')}
+                      </span>
+                      <div style={{ flex: 1 }}>
+                        <SearchSelect value={pick[k]} onChange={(v) => setPick({ ...pick, [k]: v })}
+                          options={oils.map((f) => ({ value: f.id, label: f.name, sub: f.code }))} placeholder="Choose the oil..." />
+                      </div>
+                      <button className="btn btn-primary" disabled={busy || !pick[k]}
+                        onClick={() => run(() => axios.post('/api/muse-catalog/link-fragrance', { shopify_product_id: k, oil_id: pick[k] }, api()),
+                          (d) => `Linked: ${d.linked.join(', ')}`)}>Link</button>
+                    </div>
+                  )}
+                  {formatRows.map((r) => {
+                    const fk = `${r.collection}:${r.format_name}`
+                    return (
+                      <div key={r.shopify_variant_id} style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8 }}>
+                        <span style={{ fontSize: 11, color: 'var(--text-muted)', minWidth: 160 }}>Format "{r.format_name}" uses the recipe of</span>
+                        <select value={pick[fk] || ''} onChange={(e) => setPick({ ...pick, [fk]: e.target.value })} style={{ flex: 1 }}>
+                          <option value="">Choose a format…</option>
+                          {masters.filter((m) => m.business_unit === r.collection).map((m) => <option key={m.id} value={m.id}>{m.product_code} — {m.name}</option>)}
+                        </select>
+                        <button className="btn btn-primary" disabled={busy || !pick[fk]}
+                          onClick={() => run(() => axios.post('/api/muse-catalog/link-format', { collection: r.collection, format_name: r.format_name, master_id: Number(pick[fk]) }, api()),
+                            (d) => `Format linked; ${d.created.length} product(s) created`)}>Link</button>
+                      </div>
+                    )
+                  })}
+                  {others.map((r) => (
+                    <div key={r.shopify_variant_id} style={{ fontSize: 11, color: '#fbbf24', marginTop: 6 }}>
+                      {r.variant_title && r.variant_title !== 'Default Title' ? `${r.variant_title}: ` : ''}{r.reason}
+                    </div>
+                  ))}
+                </div>
+              )
+            })}
+          </div>
+          <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 12, lineHeight: 1.5 }}>
+            A new format with no recipe yet: create its master and bill of materials first (Catalog / Bill of Materials), then link it here.
+          </div>
+        </Card>
+      )}
+      <div style={{ textAlign: 'right', marginTop: pending.length ? 8 : 0 }}>
+        <button onClick={checkStore} disabled={busy} style={{ background: 'none', border: '1px solid rgba(232,234,242,0.25)', borderRadius: 6, color: 'var(--text-muted)', fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.1em', padding: '4px 10px', cursor: 'pointer' }}>
+          {busy ? 'Reading the store… (up to 2 min)' : 'Check the MUSE store now'}
+        </button>
+      </div>
     </div>
   )
 }

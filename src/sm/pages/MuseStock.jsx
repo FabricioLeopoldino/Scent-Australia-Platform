@@ -14,7 +14,6 @@ import StockTable from '../components/StockTable.jsx'
 import MuseHeader from '../components/MuseHeader.jsx'
 import { OWN_STOCK_BY_MODULE, usable } from '../../sa/components/StockBreakdown.jsx'
 import GlowingEffect from '../components/GlowingEffect.jsx'
-import NewMuseFragranceModal from '../components/NewMuseFragranceModal.jsx'
 import { COLLECTION_NAMES, activeCollection, inCollection } from '../collection.js'
 
 // FRAGRANCE removed (Phase B, 2026-07-29): oil lives in the SA Fragrance Library
@@ -78,7 +77,6 @@ export default function MuseStock() {
   const [editVariantSaving, setEditVariantSaving] = useState(false)
   const [shopifyModal, setShopifyModal] = useState(null) // variant
   const [publishing, setPublishing] = useState(false)
-  const [newFragranceModal, setNewFragranceModal] = useState(false)
   const [deleteFragrance, setDeleteFragrance] = useState(null)   // a variant; deletes its whole number
   const [deleting, setDeleting] = useState(false)
   const imageFileRef = useRef(null)
@@ -397,17 +395,12 @@ export default function MuseStock() {
           </div>
         </div>
         {tab === 'finished' ? (
-          // The store codes are minted here, not typed into Shopify — see
-          // NewMuseFragranceModal. This tab is where MUSE variants live, which
-          // is why "New Product" is hidden on it and this takes its place.
-          // The Library only: that window registers The Library's formats. The
-          // Archive's and The Atelier's products are born under the store's
-          // own codes (PRD_MUSE_ARCHIVE.md, PRD_MUSE_ATELIER.md).
-          activeCollection() === 'library' && (
-            <Button onClick={() => setNewFragranceModal(true)}>
-              <Plus size={15} /> New Fragrance
-            </Button>
-          )
+          // No create button here: every MUSE product (Library, Atelier, Archive)
+          // is created on the Shopify store and arrives by itself; the platform
+          // only links its oil and format on the dashboard's "New from Shopify"
+          // panel (PRD_MUSE_SHOPIFY_CATALOG.md, owner 7 Dec 2026). The Library's
+          // "New Fragrance" window, which minted codes here, was retired then.
+          null
         ) : (
           <Button onClick={openCreateProduct}>
             <Plus size={15} /> New Product
@@ -787,14 +780,6 @@ export default function MuseStock() {
           </div>
         )
       })()}
-
-      {newFragranceModal && (
-        <NewMuseFragranceModal
-          addToast={addToast}
-          onCreated={() => { load(); loadComponents() }}
-          onClose={() => setNewFragranceModal(false)}
-        />
-      )}
 
       {/* Shopify Publish Modal */}
       {shopifyModal && (

@@ -318,7 +318,8 @@ async function registerWebhooks() {
   // 2026-08-11 with refunds/create: the code was live and correct, and Shopify
   // had no subscription, so the fix sat inert until the live store was listed.
   // Adding a topic means editing HERE and in SM_TOPICS (platform/webhooks.js).
-  const topics = ['orders/paid', 'orders/cancelled', 'refunds/create', 'fulfillments/create', 'fulfillments/update']
+  // products/* (7 Dec 2026): the MUSE catalogue comes from Shopify — read only, never written back.
+  const topics = ['orders/paid', 'orders/cancelled', 'refunds/create', 'fulfillments/create', 'fulfillments/update', 'products/create', 'products/update', 'products/delete']
 
   for (const topic of topics) {
     try {

@@ -55,7 +55,8 @@ const SA_TOPICS = new Set(['fulfillments/create', 'fulfillments/update', 'orders
 // refunds/create (2026-08-11): a refunded order sends NO orders/cancelled, so
 // without this topic a refund is invisible here and its production order stays
 // alive as work to do — see the handler in sm/routes/webhooks.js.
-const SM_TOPICS = new Set(['orders/paid', 'orders/cancelled', 'refunds/create', 'fulfillments/create', 'fulfillments/update']);
+// products/* (7 Dec 2026): the MUSE catalogue comes from Shopify (PRD_MUSE_SHOPIFY_CATALOG.md).
+const SM_TOPICS = new Set(['orders/paid', 'orders/cancelled', 'refunds/create', 'fulfillments/create', 'fulfillments/update', 'products/create', 'products/update', 'products/delete']);
 
 export async function shopifyWebhookReceiver(req, res) {
   const store = String(req.params.store || '').toLowerCase();

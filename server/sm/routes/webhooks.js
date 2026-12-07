@@ -606,6 +606,17 @@ async function smWebhookHandler(req, res) {
   try {
     const rawBodyStr = Buffer.isBuffer(req.body) ? req.body.toString() : (typeof req.body === 'string' ? req.body : JSON.stringify(req.body))
 
+    // The MUSE catalogue comes from Shopify (PRD_MUSE_SHOPIFY_CATALOG.md). The
+    // payload is only a pointer: the product is re-read by GraphQL, because the
+    // REST payload carries no collections and the collection decides the unit.
+    if (topic.startsWith('products/')) {
+      const body = JSON.parse(rawBodyStr)
+      const gid = body.admin_graphql_api_id || `gid://shopify/Product/${body.id}`
+      const r = await require('../services/muse-catalog-sync').syncProductById(gid)
+      console.log(`[muse-catalog] ${topic} ${gid}: ${JSON.stringify({ created: r.created?.length, updated: r.updated?.length, issues: r.issues?.length, archived: r.archived })}`)
+      return
+    }
+
     // D13 — MUSE retail: stock leaves on shipment, returns on cancellation.
     if (FULFILLMENT_TOPICS.includes(topic)) {
       return await smFulfillmentHandler(req, res, topic, JSON.parse(rawBodyStr))
