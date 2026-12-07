@@ -15,6 +15,10 @@
 // then log in THROUGH the server, so a server on another database fails the
 // login before anything is written.
 //   PLATFORM_DATABASE_URL=<sectors-dev> REGRESSION_BASE=http://localhost:3101 node scripts/regression-sectors.js
+// It does NOT start that server. Start one first on the test copy (PORT=3101
+// node server/index.js) WITHOUT Shopify credentials: two checks assert "Shopify
+// is not connected here". With no server it fails as "fetch failed", which is
+// how it looked broken in preflight --full until 8 Dec 2026 (206/206 run right).
 // Everything it creates — fixture oils and every row they caused (movements,
 // ledger, purchase orders, audit, registrations, trigger log) and the test
 // users — is removed at the end, and a residue check says so.

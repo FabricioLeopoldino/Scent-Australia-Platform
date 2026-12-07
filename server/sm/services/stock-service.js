@@ -15,6 +15,8 @@ async function adjustProductStock(productId, delta, type, notes, userId, orderId
       (text, params) => client.query(text, params), opts))
   }
   const qry = qFn
+  const shared = (await qry(`SELECT sa_product_id FROM products WHERE id = $1`, [productId])).rows[0]?.sa_product_id
+  if (shared) return adjustSharedWithSa(qry, productId, shared, delta, type, notes, userId, orderId, lineId, opts)
   // Guard: prevent stock going negative (deductions only).
   // opts.allowNegative — opt-out for movements that record a PHYSICAL fact which
   // already happened and cannot be refused: a MUSE retail sale Shopify already
@@ -41,6 +43,42 @@ async function adjustProductStock(productId, delta, type, notes, userId, orderId
   if (p.shopify_inventory_item_id && !opts.skipShopifyPush) {
     await enqueueInventoryAdjust(p.id, delta).catch(() => {})
   }
+  return p
+}
+
+// A material whose stock is SA's (sm.products.sa_product_id; owner, 8 Dec 2026:
+// ethanol is one stock for SA and MUSE). The movement is written on the SA item —
+// its balance and a line in SA's own ledger, so SA's screens and reconciliation
+// see it — and the sm row mirrors the new balance with its usual ledger line.
+// Same rules as above: never below zero unless the caller allows it.
+async function adjustSharedWithSa(qry, productId, saId, delta, type, notes, userId, orderId, lineId, opts) {
+  const sa = (await qry(`SELECT id, "productCode", name, category, unit, "currentStock", "unitPerBox" FROM sa.products WHERE id = $1 FOR UPDATE`, [saId])).rows[0]
+  if (!sa) throw new Error(`This material points to SA product ${saId}, which does not exist`)
+  const newStock = (parseFloat(sa.currentStock) || 0) + delta
+  if (delta < 0 && !opts.allowNegative && newStock < 0) {
+    throw new Error(`Insufficient stock of ${sa.productCode} ${sa.name} (shared with SA): available ${parseFloat(sa.currentStock)}, requested ${Math.abs(delta)}`)
+  }
+  // sa.products' own trigger names an unqualified SA table, so the write runs
+  // with SA first on the search path (as consumeFragranceOil does), then back.
+  await qry(`SET LOCAL search_path TO sa, public`)
+  try {
+    await qry(`UPDATE sa.products SET "currentStock" = $1, "stockBoxes" = $2 WHERE id = $3`,
+      [newStock, Math.floor(newStock / (parseFloat(sa.unitPerBox) || 1)), sa.id])
+  } finally {
+    await qry(`SET LOCAL search_path TO sm, public`)
+  }
+  await qry(
+    `INSERT INTO sa.transactions (product_id, product_code, product_name, category, type, quantity, unit, balance_after, notes, reason)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+    [sa.id, sa.productCode, sa.name, sa.category, delta < 0 ? 'remove' : 'add', Math.abs(delta), sa.unit, newStock,
+      `MUSE ${type}: ${notes || ''}`.trim(), delta < 0 ? 'production' : 'other'])
+  const p = (await qry(`UPDATE products SET current_stock = $1 WHERE id = $2 RETURNING *`, [newStock, productId])).rows[0]
+  await qry(
+    `INSERT INTO transactions (product_id, product_code, product_name, category, type, quantity, unit, balance_after, notes, production_order_id, production_order_line_id, user_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+    [p.id, p.product_code, p.name, p.category, type, Math.abs(delta), p.unit, newStock, `${notes || ''} (stock shared with SA ${sa.productCode})`.trim(),
+      orderId || null, lineId || null, userId || null]
+  )
   return p
 }
 

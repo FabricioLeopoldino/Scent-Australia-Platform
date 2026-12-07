@@ -478,6 +478,31 @@ async function runStartupMigrations() {
     )
   `)
 
+  // Stock shared with SA (owner, 8 Dec 2026: ethanol is ONE stock, used by SA and
+  // MUSE). An sm material pointing at an sa.products row keeps no balance of its
+  // own: its movements are written on the SA item (services/stock-service.js)
+  // and its current_stock is a mirror of the SA balance, kept by this trigger
+  // also when SA itself moves the item.
+  await query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS sa_product_id VARCHAR(60)`)
+  await query(`
+    CREATE OR REPLACE FUNCTION sm.mirror_sa_shared_stock() RETURNS trigger AS $$
+    BEGIN
+      UPDATE sm.products SET current_stock = NEW."currentStock"
+       WHERE sa_product_id = NEW.id AND current_stock IS DISTINCT FROM NEW."currentStock";
+      RETURN NULL;
+    END $$ LANGUAGE plpgsql
+  `)
+  await query(`
+    DO $$ BEGIN
+      IF to_regclass('sa.products') IS NOT NULL THEN
+        DROP TRIGGER IF EXISTS mirror_shared_stock ON sa.products;
+        CREATE TRIGGER mirror_shared_stock AFTER UPDATE OF "currentStock" ON sa.products
+          FOR EACH ROW WHEN (OLD."currentStock" IS DISTINCT FROM NEW."currentStock")
+          EXECUTE FUNCTION sm.mirror_sa_shared_stock();
+      END IF;
+    END $$
+  `)
+
   // Indexes for new tables
   await query(`CREATE INDEX IF NOT EXISTS idx_products_segment ON products(segment) WHERE segment IS NOT NULL`)
   await query(`CREATE INDEX IF NOT EXISTS idx_products_master_lookup ON products(segment, product_code, client_id) WHERE is_master = true`)
