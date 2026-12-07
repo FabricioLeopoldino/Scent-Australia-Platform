@@ -495,7 +495,7 @@ async function smFulfillmentHandler(req, res, topic, body) {
               production_order: poDebited.order_number, production_status: poDebited.status,
             });
           } else {
-            const bom = await computeFinishedGoodBom(tq, p.id, toMake);
+            const bom = await computeFinishedGoodBom(tq, p.id, toMake, { properties: lineShape(li).properties }); // the box colour the customer chose
             if (bom.makeToOrder) {
               await consumeFragranceOil(tq, bom.oil.oil_id, bom.oil.ml, 'MUSE', `${note} — ${toMake} made to order`, p.business_unit);
               const matResults = [];

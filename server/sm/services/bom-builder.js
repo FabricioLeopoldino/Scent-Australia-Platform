@@ -33,6 +33,33 @@ async function isCandleType(productType, qFn) {
   return LEGACY_CANDLE_TYPES.includes(productType) || (await getMasterAttrs(productType, qFn)).isCandle
 }
 
+// Box colour (owner, 8 Dec 2026). The customer picks a white or a black box for
+// a MUSE Travel Spray, Room Spray, Reed Diffuser or candle, so a recipe carries
+// BOTH boxes — one line in group 'box_white', one in 'box_black' — and only the
+// chosen one is consumed. The choice is read from the order line's properties
+// (whatever marketing names the field: anything about box / colour / packaging
+// whose value says white or black). Without a choice, the default colour in
+// system_settings 'muse_default_box_colour' is used; unset means black, which
+// is what every recipe took before colours existed.
+const BOX_GROUPS = { box_white: 'white', box_black: 'black' }
+function boxColourFromProperties(props) {
+  for (const p of props || []) {
+    if (!/box|colou?r|packag|caixa/i.test(String(p.name || ''))) continue
+    const v = String(p.value || '')
+    if (/white|branc/i.test(v)) return 'white'
+    if (/black|pret/i.test(v)) return 'black'
+  }
+  return null
+}
+async function boxColour(qFn, props) {
+  const chosen = boxColourFromProperties(props)
+  if (chosen) return chosen
+  const s = await qFn(`SELECT value FROM system_settings WHERE key = 'muse_default_box_colour'`).catch(() => ({ rows: [] }))
+  return s.rows[0]?.value === 'white' ? 'white' : 'black'
+}
+// A recipe line is skipped when it is a box of the colour NOT chosen.
+const otherBox = (group, colour) => Boolean(BOX_GROUPS[group]) && BOX_GROUPS[group] !== colour
+
 async function buildLineComponents(orderId, line, lineInput, clientId, qFn) {
   const qry = qFn || query
   const productType = line.product_type
@@ -103,7 +130,10 @@ async function buildLineComponents(orderId, line, lineInput, clientId, qFn) {
     }
   }
 
+  const colour = bomEntries.rows.some((e) => BOX_GROUPS[e.component_group])
+    ? (lineInput.box_colour || await boxColour(qry, lineInput.properties)) : null
   for (const entry of bomEntries.rows) {
+    if (otherBox(entry.component_group, colour)) continue
     if (entry.component_group === 'packing' && !line.needs_packing) continue
     if (entry.component_group === 'labeling' && !line.needs_labeling) continue
     if (entry.component_group === 'labeling' && lineInput.label_client_label_id) continue
@@ -224,7 +254,7 @@ async function buildLineComponents(orderId, line, lineInput, clientId, qFn) {
 // its master defines a BOM; otherwise the caller keeps the legacy finished-good
 // stock deduction (D13). Mirrors buildLineComponents' formula so the numbers match
 // what a production order would have consumed.
-async function computeFinishedGoodBom(tq, variantId, qty) {
+async function computeFinishedGoodBom(tq, variantId, qty, { properties } = {}) {
   const qFn = tq || query
   const q = parseInt(qty)
   const vr = await qFn(
@@ -242,7 +272,7 @@ async function computeFinishedGoodBom(tq, variantId, qty) {
   if (!volume) return { makeToOrder: false }
 
   const bom = await qFn(
-    `SELECT pb.quantity_formula, pb.quantity_per_unit, p.id AS product_id, p.product_code, p.name, p.unit
+    `SELECT pb.quantity_formula, pb.quantity_per_unit, pb.component_group, p.id AS product_id, p.product_code, p.name, p.unit
      FROM product_bom pb JOIN products p ON p.id = pb.component_product_id
      WHERE pb.product_type = $1 AND pb.is_active = true
      ORDER BY pb.sort_order, pb.id`,
@@ -251,8 +281,10 @@ async function computeFinishedGoodBom(tq, variantId, qty) {
   if (!bom.rows.length) return { makeToOrder: false } // master has no BOM → not make-to-order
 
   const oilMl = v.is_pure_oil ? q * volume : q * volume * (oilPct / 100)
+  const colour = bom.rows.some((e) => BOX_GROUPS[e.component_group]) ? await boxColour(qFn, properties) : null
   const materials = []
   for (const e of bom.rows) {
+    if (otherBox(e.component_group, colour)) continue
     const isEthanol = e.quantity_formula === 'ethanol_pct'
     const amount = isEthanol
       ? q * volume * ((100 - oilPct) / 100)
@@ -272,4 +304,4 @@ async function getProductVolume(productType, qFn) {
   return attrs.volume
 }
 
-module.exports = { buildLineComponents, isCandleType, getMasterAttrs, getProductVolume, computeFinishedGoodBom }
+module.exports = { buildLineComponents, isCandleType, getMasterAttrs, getProductVolume, computeFinishedGoodBom, boxColourFromProperties, otherBox }

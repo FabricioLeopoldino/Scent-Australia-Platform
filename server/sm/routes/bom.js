@@ -3,7 +3,7 @@ const { sanitizeError } = require('../errors')
 const router = express.Router()
 const { query } = require('../db')
 const { auth, auditLog, requireRole } = require('../auth')
-const { getMasterAttrs } = require('../services/bom-builder')
+const { getMasterAttrs, otherBox } = require('../services/bom-builder')
 
 async function getBomCurrentVersion(productType) {
   const r = await query(`SELECT MAX(version) as v FROM product_bom_history WHERE product_type = $1`, [productType])
@@ -48,6 +48,8 @@ router.post('/bom-preview', auth, async (req, res) => {
     )
     const reservedMap = {}
     for (const r of reservedRows.rows) reservedMap[r.product_id] = parseFloat(r.total_reserved) || 0
+    // A recipe with both box colours shows the one this order will take (bom-builder.js).
+    const defaultBox = (await query(`SELECT value FROM system_settings WHERE key = 'muse_default_box_colour'`)).rows[0]?.value === 'white' ? 'white' : 'black'
 
     for (const line of lines) {
       const { product_type, fragrance_id, oil_id, oil_pct, quantity, volume_ml: volOverride, label_client_label_id, use_client_stock, is_large_client, client_id, needs_packing, needs_labeling, use_ready_formula, ready_formula_id } = line
@@ -70,6 +72,7 @@ router.post('/bom-preview', auth, async (req, res) => {
           [product_type]
         )
         for (const entry of bomEntries.rows) {
+          if (otherBox(entry.component_group, line.box_colour || defaultBox)) continue
           if (entry.component_group === 'packing' && !needs_packing) continue
           if (entry.component_group === 'labeling' && !needs_labeling) continue
           if (entry.component_group === 'labeling' && label_client_label_id) continue

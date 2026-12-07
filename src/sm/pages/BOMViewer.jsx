@@ -417,6 +417,9 @@ export default function BOMViewer() {
                       { value: 'core', label: 'Always' },
                       { value: 'packing', label: 'Packing only' },
                       { value: 'labeling', label: 'Labeling only' },
+                      // Both boxes go in the recipe; the order's box colour picks one (bom-builder.js).
+                      { value: 'box_white', label: 'White box chosen' },
+                      { value: 'box_black', label: 'Black box chosen' },
                     ]}
                     clearable={false}
                   />
