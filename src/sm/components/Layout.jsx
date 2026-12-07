@@ -52,6 +52,8 @@ const NAV_SECTIONS = [
   // The Atelier's products on the MUSE store (the 348 customiser variants): the
   // same screens as The Library and The Archive, listing The Atelier's own.
   { header: 'MUSE STORE PRODUCTS', views: ['sm'], items: [
+    // The same dashboard as The Library and The Archive, listing The Atelier's own (owner, 8 Dec 2026).
+    { path: '/muse', label: 'Dashboard', icon: Star, roles: ['root','admin','user'] },
     { path: '/muse/products', label: 'Catalog', icon: Star, roles: ['root','admin','user'] },
     { path: '/bom-muse', label: 'Bill of Materials', icon: BookOpen, roles: ['root','admin','user'] },
     { path: '/muse-stock', label: 'Stock', icon: Package, roles: ['root','admin','user'] },

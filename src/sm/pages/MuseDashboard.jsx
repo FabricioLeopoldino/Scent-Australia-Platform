@@ -6,7 +6,7 @@ import { useToast } from '../SMModule.jsx'
 import { splitVolume } from '../utils/volume.js'
 import { fmtDate, fmt } from '../utils/date.js'
 import MuseHeader from '../components/MuseHeader.jsx'
-import { inCollection } from '../collection.js'
+import { inCollection, activeCollection } from '../collection.js'
 import GlowingEffect from '../components/GlowingEffect.jsx'
 import SearchSelect from '../components/SearchSelect.jsx'
 
@@ -435,7 +435,8 @@ function NewFromShopify({ addToast }) {
         axios.get('/api/muse-catalog/pending', api()),
         axios.get('/api/fragrance-library', { ...api(), params: { segment: 'MUSE' } }),
       ])
-      setPending(p.data.pending || []); setMasters(p.data.masters || []); setOils(f.data || [])
+      // The open tile's collection only; with none (OPS, History) everything.
+      setPending((p.data.pending || []).filter((r) => !activeCollection() || r.collection === activeCollection())); setMasters(p.data.masters || []); setOils(f.data || [])
     } catch { /* the rest of the dashboard must not fail with this panel */ }
   }
   useEffect(() => { load() }, [])
