@@ -27,7 +27,9 @@ const product = (n, title, collection, variants, extra = {}) => ({ id: gid('Prod
     const fs = require('fs')
     const dbjs = fs.readFileSync(require.resolve('../server/sm/db.js'), 'utf8')
     const start = dbjs.indexOf('// MUSE catalogue from Shopify')
-    for (const m of dbjs.slice(start, dbjs.indexOf('// Indexes for new tables', start)).matchAll(/await query\(`([\s\S]*?)`\)/g)) await tq(m[1])
+    // Only the catalogue block: the next one (stock shared with SA) ALTERs products, and
+// that lock inside this transaction would block syncAll's own connection in step 10.
+for (const m of dbjs.slice(start, dbjs.indexOf('// Stock shared with SA', start)).matchAll(/await query\(`([\s\S]*?)`\)/g)) await tq(m[1])
     const pend = async (pid) => (await tq(`SELECT reason, sku FROM muse_shopify_pending WHERE shopify_product_id = $1`, [pid])).rows
     const prod = async (sku) => (await tq(`SELECT * FROM products WHERE sku = $1`, [sku])).rows[0]
 
@@ -76,7 +78,9 @@ const product = (n, title, collection, variants, extra = {}) => ({ id: gid('Prod
     lib.variants.nodes[1].barcode = null
 
     console.log('7. The Atelier takes its oil from the Library number')
-    const n = (await tq(`SELECT substring(sku from 8)::int n FROM products WHERE business_unit = 'library' AND sku ~ '^Muse_RS[0-9]{5}$' AND oil_id IS NOT NULL
+    // An ACTIVE Library product: an archived one gives no oil, by design (found 8 Dec when
+    // a restored copy returned rows in another order and #57 "Happy", archived, came first).
+    const n = (await tq(`SELECT substring(sku from 8)::int n FROM products WHERE business_unit = 'library' AND sku ~ '^Muse_RS[0-9]{5}$' AND oil_id IS NOT NULL AND NOT COALESCE(archived,false)
                           AND NOT EXISTS (SELECT 1 FROM products a WHERE a.sku = 'MUSE-ATL-RS-' || substring(products.sku from 8)) LIMIT 1`)).rows[0].n
     const pad = String(n).padStart(5, '0')
     const libOil = (await prod(`Muse_RS${pad}`)).oil_id

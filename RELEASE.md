@@ -22,6 +22,23 @@
 
 **Outside warehouse hours (Mon–Fri 06:30–17:00 Melbourne)** unless the owner says otherwise.
 
+## Backups (phase 1)
+
+**Take a copy:** `node scripts/backup-db.cjs --production --to E:\`
+
+- It writes `E:\SA-Platform-Backups\platform-db-<date>_<time>.dump`, the whole database, plus a `.json` with its row counts and key totals.
+- About a minute, about 3 MB.
+- Read-only on the database.
+- It needs the PostgreSQL command-line tools (`C:\Program Files\PostgreSQL\<n>\bin`, or set `PG_BIN` in `.env`).
+
+**Prove it restores (monthly):** `node scripts/restore-check.cjs "E:\SA-Platform-Backups\platform-db-<...>.dump"`
+
+- It loads the copy into the **test copy** only, runs `ANALYZE`, and checks every table count and the oil and MUSE totals against the `.json`.
+- It also leaves the test copy current.
+- First drill, 8 Dec 2026, on a copy of the test database: 70 tables, all matching, 71 s.
+
+**What a restore misses on its own:** planner statistics. `restore-check` runs `ANALYZE` for that reason. A restore done by hand must run it too, or some screens take minutes.
+
 ## Undoing a release (under 5 minutes)
 
 1. In Render, open the service, then **Events**.
