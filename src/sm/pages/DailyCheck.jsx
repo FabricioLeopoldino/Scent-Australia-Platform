@@ -1,12 +1,12 @@
 import { useState, useEffect } from 'react'
-import { AlertTriangle, CheckCircle2, Mail, RefreshCw } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Send, RefreshCw } from 'lucide-react'
 import axios from 'axios'
 import { useToast, useAuth } from '../SMModule.jsx'
 
 function api() { return { headers: { Authorization: `Bearer ${localStorage.getItem('platform_token')}` } } }
 
 // Everything that needs a person, SA and MUSE, on one page (reliability plan,
-// phase 2). The same list goes out by e-mail at 07:00 on warehouse days.
+// phase 2). The same list is posted to a Teams channel at 07:00 on warehouse days.
 export default function DailyCheck() {
   const [check, setCheck] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -23,7 +23,7 @@ export default function DailyCheck() {
 
   async function sendNow() {
     setBusy(true)
-    try { const r = (await axios.post('/api/platform/daily-check/send', {}, api())).data; addToast(`Sent to ${r.to}`, 'success') }
+    try { const r = (await axios.post('/api/platform/daily-check/send', {}, api())).data; addToast(`Posted to ${r.to}`, 'success') }
     catch (e) { addToast(e.response?.data?.error || 'Not sent', 'error') }
     finally { setBusy(false) }
   }
@@ -34,11 +34,11 @@ export default function DailyCheck() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 20, gap: 12, flexWrap: 'wrap' }}>
         <div>
           <h1 className="ed-title">Daily check</h1>
-          <p className="ed-sub">What needs a person today, Scent Australia and MUSE. Also e-mailed at 07:00 on warehouse days.</p>
+          <p className="ed-sub">What needs a person today, Scent Australia and MUSE. Also posted to Teams at 07:00 on warehouse days.</p>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button className="btn" onClick={load} disabled={busy}><RefreshCw size={14} /> Refresh</button>
-          {user?.role === 'root' && <button className="btn" onClick={sendNow} disabled={busy}><Mail size={14} /> E-mail it now</button>}
+          {user?.role === 'root' && <button className="btn" onClick={sendNow} disabled={busy}><Send size={14} /> Post to Teams now</button>}
         </div>
       </div>
 

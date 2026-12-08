@@ -74,7 +74,7 @@ const NAV_SECTIONS = [
     { path: '/unmatched-sales', label: 'Unmatched sales', icon: AlertTriangle, roles: ['root','admin'] },
     // The list answers "what happened"; this answers "how much was there, and
     // where did it go" — the question the owner could not get out of the list.
-    // What needs a person today, SA and MUSE; also e-mailed at 07:00 (reliability plan, phase 2).
+    // What needs a person today, SA and MUSE; also posted to Teams at 07:00 (reliability plan, phase 2).
     { path: '/daily-check', label: 'Daily check', icon: AlertTriangle, roles: ['root','admin'] },
     { path: '/statement', label: 'Statement', icon: FileText, roles: ['root','admin'] },
   ]},
