@@ -62,7 +62,9 @@ export default function MuseDashboard() {
       setMaterials((mat.data || []).filter(x =>
         ['COMPONENT', 'LABEL', 'RAW_MATERIAL'].includes(x.category)
         && !x.is_master && !x.archived && (x.segment === 'MUSE' || x.segment === 'SHARED')))
-      setOrders(o.data.filter(o => !o.client_id))  // MUSE orders only
+      // MUSE orders of the open tile's collection: an order belongs where any of
+      // its lines' formats does (Library, Atelier, Archive).
+      setOrders(o.data.filter(o => !o.client_id && (o.lines || []).some((l) => inCollection(l))))
       setFragrances(f.data)
     } catch { addToast('Failed to load MUSE dashboard', 'error') }
     finally { setLoading(false) }
@@ -125,7 +127,7 @@ Say why, so the record shows it — for example "marketing test" or "raised by h
         <StatCard label="MUSE Masters" value={masters.length} color="#fbbf24" icon={<Star size={16} />} onClick={() => navigate('/muse/products')} />
         <StatCard label="Active Variants" value={variants.length} color="#60a5fa" icon={<Package size={16} />} onClick={() => navigate('/muse-stock')} />
         <StatCard label="Total Stock" value={(() => { const s = splitVolume(totalStock, 'units'); return `${s.value}` })()} subValue="units across all variants" color="#4ade80" icon={<TrendingUp size={16} />} />
-        <StatCard label="Active Orders" value={activeOrders.length} color="#a78bfa" icon={<ShoppingBag size={16} />} onClick={() => navigate('/production-orders')} />
+        <StatCard label="Active Orders" value={activeOrders.length} color="#a78bfa" icon={<ShoppingBag size={16} />} />
         <StatCard label="Needs Attention" value={negative.length + lowStock.length}
           subValue={negative.length ? `${negative.length} below zero` : 'materials under minimum'}
           color={negative.length ? '#f87171' : lowStock.length > 0 ? '#fbbf24' : '#4ade80'}
@@ -344,22 +346,32 @@ Say why, so the record shows it — for example "marketing test" or "raised by h
       {/* Row: Active production + Recent produced */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18 }}>
         {/* Active production */}
-        <Card title="Active Production" color="#a78bfa" icon={<ShoppingBag size={14} />} action={{ label: 'View all', onClick: () => navigate('/production-orders') }}>
+        {/* A MUSE order is followed in Shopify, not on the Production Orders
+            screen, which these tiles no longer show (owner, 9 Dec 2026): each
+            row says what is being made and opens the order in the store. */}
+        <Card title="Active Production" color="#a78bfa" icon={<ShoppingBag size={14} />}>
           {activeOrders.length === 0 ? (
-            <Empty text="No active MUSE orders" hint="Create a production order to start" />
+            <Empty text="No active orders" hint="Orders paid on the store appear here while they are made" />
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {activeOrders.slice(0, 6).map(o => (
-                <div key={o.id} onClick={() => navigate('/production-orders')} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', transition: 'border-color .15s' }}
+                <div key={o.id} onClick={() => o.shopify_admin_url && window.open(o.shopify_admin_url, '_blank', 'noopener')}
+                  title={o.shopify_admin_url ? `Open ${o.shopify_order_number || 'the order'} in Shopify` : 'Not a store order'}
+                  style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: o.shopify_admin_url ? 'pointer' : 'default', transition: 'border-color .15s' }}
                   onMouseEnter={e => e.currentTarget.style.borderColor = 'var(--border-h)'}
                   onMouseLeave={e => e.currentTarget.style.borderColor = 'var(--border)'}
                 >
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)', fontFamily: 'monospace' }}>{o.order_number}</div>
-                    <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>
-                      {o.lines?.length || 0} line{o.lines?.length !== 1 ? 's' : ''}
-                      {o.due_date && ` · Due ${fmtDate(o.due_date)}`}
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)', fontFamily: 'monospace' }}>
+                      {o.order_number}{o.shopify_order_number && <span style={{ fontWeight: 500, color: 'var(--text-muted)' }}> · {o.shopify_order_number}</span>}
                     </div>
+                    {(o.lines || []).slice(0, 3).map((l) => (
+                      <div key={l.id} style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {l.quantity} × {l.variant_name || l.fg_product_name || l.product_type}
+                      </div>
+                    ))}
+                    {(o.lines?.length || 0) > 3 && <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>+ {o.lines.length - 3} more</div>}
+                    {o.due_date && <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>Due {fmtDate(o.due_date)}</div>}
                   </div>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10, fontWeight: 600, color: '#a78bfa' }}>
                     <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#a78bfa', flexShrink: 0 }} />
@@ -372,15 +384,19 @@ Say why, so the record shows it — for example "marketing test" or "raised by h
         </Card>
 
         {/* Recently produced */}
-        <Card title="Recently Fulfilled" color="#4ade80" icon={<TrendingUp size={14} />} action={{ label: 'View all', onClick: () => navigate('/production-orders') }}>
+        <Card title="Recently Fulfilled" color="#4ade80" icon={<TrendingUp size={14} />}>
           {recentProduced.length === 0 ? (
             <Empty text="No fulfilled orders yet" hint="Completed MUSE orders show here after auto-fulfilled" />
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {recentProduced.map(o => (
-                <div key={o.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8 }}>
+                <div key={o.id} onClick={() => o.shopify_admin_url && window.open(o.shopify_admin_url, '_blank', 'noopener')}
+                  title={o.shopify_admin_url ? `Open ${o.shopify_order_number || 'the order'} in Shopify` : undefined}
+                  style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: o.shopify_admin_url ? 'pointer' : 'default' }}>
                   <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)', fontFamily: 'monospace' }}>{o.order_number}</div>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)', fontFamily: 'monospace' }}>
+                      {o.order_number}{o.shopify_order_number && <span style={{ fontWeight: 500, color: 'var(--text-muted)' }}> · {o.shopify_order_number}</span>}
+                    </div>
                     <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>
                       {o.lines?.length || 0} line{o.lines?.length !== 1 ? 's' : ''} · Fulfilled {fmtDate(o.updated_at)}
                     </div>
@@ -400,7 +416,6 @@ Say why, so the record shows it — for example "marketing test" or "raised by h
       <div style={{ marginTop: 28, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
         <QuickAction label="Create New Master" icon={<Star size={14} />} color="#fbbf24" onClick={() => navigate('/muse/products')} />
         <QuickAction label="View Fragrances" icon={<FlaskConical size={14} />} color="#a78bfa" onClick={() => navigate('/fragrances')} />
-        <QuickAction label="New Production Order" icon={<ShoppingBag size={14} />} color="#60a5fa" onClick={() => navigate('/production-orders')} />
       </div>
     </div>
   )
