@@ -13,6 +13,7 @@ import IncomingOrders from './pages/IncomingOrders.jsx';
 
 import HistoryActivity from './pages/HistoryActivity.jsx';
 import Statement from './pages/Statement.jsx';
+import DailyCheck from './pages/DailyCheck.jsx';
 import Fragrances from './pages/Fragrances.jsx';
 import Returns from './pages/Returns.jsx';
 import BarcodeScanner from './pages/BarcodeScanner.jsx';
@@ -141,6 +142,7 @@ export default function SMModule({ user, onLogout }) {
                 <Route path="/activity">{adminOnly(<HistoryActivity kind="activity" />)}</Route>
                 <Route path="/unmatched-sales">{adminOnly(<HistoryActivity kind="unmatched" />)}</Route>
                 <Route path="/statement">{adminOnly(<Statement />)}</Route>
+                <Route path="/daily-check">{adminOnly(<DailyCheck />)}</Route>
                 {/* Legacy per-module pages kept for deep links; superseded in nav by /history + /activity */}
                 <Route path="/transactions" component={TransactionHistory} />
                 <Route path="/activity-log"><Redirect to="/activity" /></Route>
