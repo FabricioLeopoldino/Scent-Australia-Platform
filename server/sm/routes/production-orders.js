@@ -258,7 +258,7 @@ router.get('/production-orders', auth, async (req, res) => {
     for (const order of result.rows) {
       const lines = await query(
         `SELECT pol.*, p.name as fragrance_name, oil.name as oil_name,
-                pfg.name as fg_product_name, pfg.volume_ml, pfg.default_oil_pct
+                pfg.name as fg_product_name, pfg.volume_ml, pfg.default_oil_pct, pfg.business_unit
          FROM production_order_lines pol
          LEFT JOIN products p ON pol.fragrance_id = p.id
          LEFT JOIN sa.products oil ON oil.id = pol.oil_id
@@ -267,6 +267,10 @@ router.get('/production-orders', auth, async (req, res) => {
         [order.id]
       )
       order.lines = lines.rows
+      // The order in the MUSE store's admin, for the dashboards (owner, 9 Dec 2026:
+      // a MUSE order is followed in Shopify, not on the Production Orders screen).
+      const shop = String(process.env.SM_SHOPIFY_SHOP_DOMAIN || '').replace(/\.myshopify\.com$/, '')
+      order.shopify_admin_url = shop && order.shopify_order_id ? `https://admin.shopify.com/store/${shop}/orders/${order.shopify_order_id}` : null
     }
     res.json(result.rows)
   } catch (e) { res.status(500).json({ error: sanitizeError(e) }) }
