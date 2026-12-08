@@ -1,20 +1,18 @@
 // Daily check (PLAN_PLATFORM_RELIABILITY.md, phase 2): everything that needs a
-// person, from SA and MUSE, on one page — and the same list by e-mail at 07:00
+// person, from SA and MUSE, on one page — and the same list posted to a Teams channel at 07:00
 // on warehouse days, so a problem reaches someone instead of waiting to be found.
 //
 // Every section reads an alarm the platform ALREADY keeps; nothing new is
-// detected here. Sections with nothing in them are left out of the e-mail.
+// detected here. Sections with nothing in them are left out of the post.
 //
-// E-mail needs SMTP_HOST, SMTP_USER, SMTP_PASS (optionally SMTP_PORT, SMTP_FROM)
-// and ALERT_EMAIL_TO in the environment (Render). Without them the page works
-// and nothing is sent. Owner, 9 Dec 2026: first to fabricio@scentaustralia.com.au, as a test.
+// Posting needs TEAMS_WEBHOOK_URL in the environment (Render). Without it the
+// page works and nothing is sent. Owner, 9 Dec 2026: a test channel with him and Pamela.
 import express from 'express';
-import nodemailer from 'nodemailer';
 import { saPool, smPool } from '../db.js';
 import { requireRole } from './auth.js';
 import { warehouseDate, withinWarehouseHours, WAREHOUSE_TZ } from '../../shared/warehouse-hours.js';
 
-const LIST = 15; // items per section in the e-mail; the page asks for all. The count is always the full one.
+const LIST = 15; // items per section in the Teams post; the page asks for all. The count is always the full one.
 
 async function section(key, title, why, sql, pool, map = (r) => r) {
   const rows = (await pool.query(sql)).rows.map(map);
@@ -93,7 +91,7 @@ router.get('/daily-check', requireRole('root', 'admin'), async (req, res) => {
   try { res.json(await buildDailyCheck({ all: true })); }
   catch (e) { console.error('[daily-check]', e.message); res.status(500).json({ error: 'Failed to build the daily check' }); }
 });
-// Sends it now: to check the mail settings once they are in place.
+// Posts it now: to check the Teams channel once it is set up.
 router.post('/daily-check/send', requireRole('root'), async (req, res) => {
   try {
     const r = await sendDailyCheck();
@@ -103,36 +101,48 @@ router.post('/daily-check/send', requireRole('root'), async (req, res) => {
 });
 export default router;
 
-// ── The e-mail ───────────────────────────────────────────────────────────────
-const mailReady = () => ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'ALERT_EMAIL_TO'].every((k) => String(process.env[k] || '').trim());
+// ── The Teams post ───────────────────────────────────────────────────────────
+// Owner, 9 Dec 2026: no person's password goes into the platform (a mailbox
+// password, let alone an admin's, would open the whole Microsoft 365 account).
+// A Teams channel Workflow ("post to a channel when a webhook request is
+// received") gives a URL that can ONLY post into that one channel; if it leaks,
+// deleting the workflow kills it. TEAMS_WEBHOOK_URL in Render; never logged.
+const teamsUrl = () => String(process.env.TEAMS_WEBHOOK_URL || '').trim();
+const ready = () => teamsUrl().startsWith('https://');
 
-export function renderText(check) {
+// The Adaptive Card a Teams Workflow posts as it is.
+export function teamsCard(check) {
   const open = check.sections.filter((s) => s.count);
-  const head = `Scent Australia Platform — daily check, ${check.date}\n${open.length ? `${check.needs_attention} thing(s) need a look.` : 'Nothing needs a look today.'}\n`;
-  return head + open.map((s) => `\n■ ${s.title} (${s.count})\n  ${s.why}\n${s.items.map((i) => `  - ${i}`).join('\n')}${s.count > s.items.length ? `\n  … and ${s.count - s.items.length} more on the Daily check page` : ''}`).join('\n')
-    + '\n\nOpen the platform → History & Activity → Daily check for the full list.\n';
+  const body = [
+    { type: 'TextBlock', size: 'Medium', weight: 'Bolder', wrap: true, text: `Platform daily check — ${check.date}` },
+    { type: 'TextBlock', wrap: true, spacing: 'None', isSubtle: true,
+      text: open.length ? `${check.needs_attention} thing(s) need a look.` : 'Nothing needs a look today.' },
+  ];
+  for (const s of open) {
+    body.push({ type: 'TextBlock', weight: 'Bolder', wrap: true, spacing: 'Medium', text: `${s.title} (${s.count})` });
+    body.push({ type: 'TextBlock', wrap: true, spacing: 'None', isSubtle: true, size: 'Small', text: s.why });
+    const more = s.count > s.items.length ? `\n- … and ${s.count - s.items.length} more on the Daily check page` : '';
+    body.push({ type: 'TextBlock', wrap: true, spacing: 'Small', size: 'Small', text: s.items.map((i) => `- ${i}`).join('\n') + more });
+  }
+  body.push({ type: 'TextBlock', wrap: true, spacing: 'Medium', size: 'Small', isSubtle: true,
+    text: 'Full list: the platform → History & Activity → Daily check.' });
+  return { type: 'message', attachments: [{ contentType: 'application/vnd.microsoft.card.adaptive', contentUrl: null,
+    content: { $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', type: 'AdaptiveCard', version: '1.4', body } }] };
 }
 
 export async function sendDailyCheck() {
-  if (!mailReady()) return { sent: false, reason: 'Mail is not set up (SMTP_HOST, SMTP_USER, SMTP_PASS, ALERT_EMAIL_TO)' };
+  if (!ready()) return { sent: false, reason: 'Teams is not set up (TEAMS_WEBHOOK_URL)' };
   const check = await buildDailyCheck();
-  const transport = nodemailer.createTransport({
-    host: process.env.SMTP_HOST, port: Number(process.env.SMTP_PORT) || 587,
-    secure: Number(process.env.SMTP_PORT) === 465, auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
-  });
-  const subject = check.needs_attention
-    ? `Platform daily check ${check.date}: ${check.needs_attention} to look at`
-    : `Platform daily check ${check.date}: all clear`;
-  await transport.sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, to: process.env.ALERT_EMAIL_TO, subject, text: renderText(check) });
-  return { sent: true, to: process.env.ALERT_EMAIL_TO, needs_attention: check.needs_attention };
+  const r = await fetch(teamsUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(teamsCard(check)) });
+  if (!r.ok) throw new Error(`Teams answered ${r.status} ${r.statusText}`);
+  return { sent: true, to: 'the Teams channel', needs_attention: check.needs_attention };
 }
-
 // Once per warehouse day, from 07:00, inside the window the database is already
 // kept awake for (no extra hosting cost). The day it went out is stored, so a
 // restart or a second instance does not send it twice.
-export function startDailyCheckMail() {
+export function startDailyCheckPost() {
   if (process.env.NODE_ENV !== 'production') return;
-  if (!mailReady()) { console.log('[daily-check] mail not set up — the page works, no e-mail is sent'); return; }
+  if (!ready()) { console.log('[daily-check] Teams not set up — the page works, nothing is posted'); return; }
   const tick = async () => {
     try {
       const hm = new Intl.DateTimeFormat('en-GB', { timeZone: WAREHOUSE_TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
