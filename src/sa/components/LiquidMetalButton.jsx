@@ -44,15 +44,24 @@ export function LiquidMetalButton({ label = 'Get Started', onClick, viewMode = '
 
     if (shaderRef.current) {
       if (shaderMount.current?.destroy) shaderMount.current.destroy();
-      shaderMount.current = new ShaderMount(
-        shaderRef.current,
-        liquidMetalFragmentShader,
-        { u_repetition: 4, u_softness: 0.5, u_shiftRed: 0.3, u_shiftBlue: 0.3,
-          u_distortion: 0, u_contour: 0, u_angle: 45, u_scale: 8,
-          u_shape: 1, u_offsetX: 0.1, u_offsetY: -0.1 },
-        undefined,
-        0.6,
-      );
+      // The metal shell is decoration. Without WebGL (hardware acceleration off,
+      // GPU blocked) ShaderMount throws, and uncaught it blanked the whole Stock
+      // Management page (14 Dec 2026). The button then keeps its plain shell.
+      try {
+        shaderMount.current = new ShaderMount(
+          shaderRef.current,
+          liquidMetalFragmentShader,
+          { u_repetition: 4, u_softness: 0.5, u_shiftRed: 0.3, u_shiftBlue: 0.3,
+            u_distortion: 0, u_contour: 0, u_angle: 45, u_scale: 8,
+            u_shape: 1, u_offsetX: 0.1, u_offsetY: -0.1 },
+          undefined,
+          0.6,
+        );
+      } catch (e) {
+        shaderMount.current = null;
+        shaderRef.current.style.background = 'linear-gradient(180deg, #9ca3af 0%, #4b5563 100%)';
+        console.warn('LiquidMetalButton: no WebGL, showing the plain button', e.message);
+      }
     }
 
     return () => {
