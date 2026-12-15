@@ -155,8 +155,15 @@ try {
   // Since H4 the card has no receive button at all: it opens the order in
   // Purchase Orders, where Receive is hidden on a line that left Shopify.
   check(!/handleOpenReceiveModal/.test(pm) && /Open in Purchase Orders/.test(pm)
-      && /canReceive = isAdmin && isOpenLine && !l\.missing/.test(src('src/sa/pages/PurchaseOrders.jsx')),
+      && /canReceive = isAdmin && !fromShopify && isOpenLine && !l\.missing/.test(src('src/sa/pages/PurchaseOrders.jsx')),
     'and no receive button is offered for it — that button is the actual danger');
+  // Since 15 Dec 2026 a Shopify order is received in Shopify only: no Receive
+  // or Correct here, and the server refuses both, or a receipt would count twice.
+  check(/const fromShopify = o\.origin === 'shopify'/.test(src('src/sa/pages/PurchaseOrders.jsx'))
+      && /canCorrect = isAdmin && !fromShopify/.test(src('src/sa/pages/PurchaseOrders.jsx')),
+    'a Shopify order offers no Receive or Correct button');
+  check(/is a Shopify order\. Receive it in Shopify/.test(index), 'and the receive route refuses a Shopify line');
+  check(/is a Shopify order: its receipts come from Shopify/.test(server), 'and so does the correction route');
   check(/shopify_missing_since = NULL/.test(server),
     'an order that comes back clears the mark rather than staying wrong');
 
