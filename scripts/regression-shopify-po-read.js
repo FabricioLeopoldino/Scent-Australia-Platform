@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import pkg from 'pg';
 import { readIncomingPurchaseOrders, VARIANT_ML, SINCE } from '../server/sa/shopify-purchase-orders.js';
+import { isTestCopy } from './lib/test-copy.js';
 const { Pool } = pkg;
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -35,8 +36,15 @@ const check = (ok, label, detail = '') => {
   if (!ok) failed++;
 };
 
+// The test copy only. Until 15 Dec 2026 this read PLATFORM_DATABASE_URL, the
+// live database, and ran its insert-then-rollback there.
+const DB_URL = process.env.SECTORS_DEV_DATABASE_URL;
+if (!isTestCopy(DB_URL)) {
+  console.error('Refusing: SECTORS_DEV_DATABASE_URL is not the test copy (TEST_DB_HOST_PREFIX).');
+  process.exit(1);
+}
 const pool = new Pool({
-  connectionString: process.env.PLATFORM_DATABASE_URL.replace('-pooler.', '.'),
+  connectionString: DB_URL.replace('-pooler.', '.'),
   ssl: { rejectUnauthorized: true }, options: '-c search_path=sa,public',
 });
 
