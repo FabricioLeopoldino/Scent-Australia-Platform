@@ -26,13 +26,14 @@ import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import pkg from 'pg';
+import { testCopyUrl } from './lib/test-copy.js';
 const { Pool } = pkg;
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const src = (f) => readFileSync(join(ROOT, f), 'utf8');
 
 const pool = new Pool({
-  connectionString: process.env.PLATFORM_DATABASE_URL.replace('-pooler.', '.'),
+  connectionString: testCopyUrl().replace('-pooler.', '.'),
   ssl: { rejectUnauthorized: true }, options: '-c search_path=sa,public',
 });
 

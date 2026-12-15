@@ -23,6 +23,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import pkg from 'pg';
+import { testCopyUrl } from './lib/test-copy.js';
 import { NON_DEMAND_REMOVE_REASONS, UNPATTERNED_REMOVE_REASONS, REMOVE_REASONS, WRITTEN_BY_THE_PLATFORM } from '../shared/stock-reasons.js';
 const { Pool } = pkg;
 
@@ -36,7 +37,7 @@ const check = (ok, label, detail = '') => {
 };
 
 const pool = new Pool({
-  connectionString: process.env.PLATFORM_DATABASE_URL.replace('-pooler.', '.'),
+  connectionString: testCopyUrl().replace('-pooler.', '.'),
   ssl: { rejectUnauthorized: true }, options: '-c search_path=sa,public',
 });
 

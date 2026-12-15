@@ -19,6 +19,7 @@
 // Run: node scripts/regression-variant-oil-relink.js
 import 'dotenv/config';
 import pkg from 'pg';
+import { testCopyUrl } from './lib/test-copy.js';
 const { Pool } = pkg;
 
 // SM routes are mounted at /api/sm. The browser writes "/api/products" and an
@@ -27,7 +28,7 @@ const HOST = process.env.REGRESSION_BASE || 'http://localhost:3000';
 const BASE = `${HOST}/api/sm`;
 const TAG = `ZZOIL_${Date.now()}`;
 const pool = new Pool({
-  connectionString: process.env.PLATFORM_DATABASE_URL.replace('-pooler.', '.'),
+  connectionString: testCopyUrl().replace('-pooler.', '.'),
   ssl: { rejectUnauthorized: false }, options: '-c search_path=sm,public',
 });
 
