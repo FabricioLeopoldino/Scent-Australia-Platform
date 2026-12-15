@@ -15,13 +15,14 @@
 
 import 'dotenv/config';
 import pkg from 'pg';
+import { testCopyUrl } from './lib/test-copy.js';
 import bcrypt from 'bcryptjs';
 const { Pool } = pkg;
 
 const BASE = process.env.REGRESSION_BASE || 'http://localhost:3000';
 
 const db = new Pool({
-  connectionString: process.env.PLATFORM_DATABASE_URL.replace('-pooler.', '.'),
+  connectionString: testCopyUrl().replace('-pooler.', '.'),
   ssl: { rejectUnauthorized: false },
   options: '-c search_path=sm,public',
 });

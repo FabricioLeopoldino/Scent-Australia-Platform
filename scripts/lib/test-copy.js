@@ -20,3 +20,15 @@ export function isTestCopy(url) {
 }
 
 export const isLiveDb = (url) => String(url || '').includes(LIVE_DB_HOST)
+
+// The test copy's URL, or the script stops. For a script that must never touch
+// the live database (eight regressions read PLATFORM_DATABASE_URL until 15 Dec
+// 2026; one of them ran an insert-then-rollback on live).
+export function testCopyUrl() {
+  const url = process.env.SECTORS_DEV_DATABASE_URL
+  if (!isTestCopy(url)) {
+    console.error('Refusing: SECTORS_DEV_DATABASE_URL is not the test copy (TEST_DB_HOST_PREFIX in .env).')
+    process.exit(1)
+  }
+  return url
+}

@@ -19,6 +19,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import pkg from 'pg';
+import { testCopyUrl } from './lib/test-copy.js';
 const { Pool } = pkg;
 import { directionOf, DIRECTION_SQL, IN, OUT, NEUTRAL } from '../server/platform/movement-direction.js';
 
@@ -29,7 +30,7 @@ const check = (ok, label, detail = '') => {
   if (!ok) failed++;
 };
 const mk = (schema) => new Pool({
-  connectionString: process.env.PLATFORM_DATABASE_URL.replace('-pooler.', '.'),
+  connectionString: testCopyUrl().replace('-pooler.', '.'),
   ssl: { rejectUnauthorized: false }, options: `-c search_path=${schema},public`,
 });
 
