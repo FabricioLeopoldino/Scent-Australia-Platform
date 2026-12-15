@@ -35,7 +35,38 @@ const VIEWS = [
   { key: 'open', label: 'Open' },
   { key: 'closed', label: 'Closed' },
   { key: 'all', label: 'All' },
+  { key: 'fragrances', label: 'Fragrances' },
 ];
+// A PO's fragrance lines are in litres (owner, 15 Dec 2026): SA_1L. A 400 mL
+// or 500 mL code on a PO is how #PO325 ordered 4 L where 10 L was meant.
+const NOT_LITRES = /^SA_(CA|HF|CDIFF)_/;
+const isOilLine = (l) => l.isOil || l.category === 'OILS' || /^SA_(1L|CA|HF|CDIFF|PRO)_/.test(l.sku || '');
+// What is still coming on a line, in the product's unit: the platform's "still
+// due" once accepted, and the whole line when it will be accepted by itself on
+// the next read. A line waiting for a PERSON is not counted: on 15 Dec those
+// were old October lines (#PO272, #PO275, #PO289) whose oil was received by
+// hand long ago, and counting them showed 130 L "coming" that never would.
+const stillComing = (l) => (l.poId ? (['on_order', 'part'].includes(l.state) ? l.due || 0 : 0)
+  : l.state === 'waiting' && l.autoReady ? l.incomingQty || 0 : 0);
+const waitsForPerson = (l) => !l.poId && isOilLine(l) && !['cancelled', 'closed_short', 'received', 'info'].includes(l.state) && !(l.state === 'waiting' && l.autoReady);
+
+/** One row per fragrance with something still coming, across every order shown. */
+function byFragrance(orders) {
+  const rows = new Map();
+  for (const o of orders) {
+    if (['closed', 'cancelled'].includes(o.status)) continue;
+    for (const l of o.lines) {
+      const due = stillComing(l);
+      if (!isOilLine(l) || due <= 0) continue;
+      const key = l.productId || l.sku || l.productName;
+      if (!rows.has(key)) rows.set(key, { key, name: l.productName || '(not recognised)', code: l.productCode || l.sku, unit: l.unit || 'mL', stock: l.currentStock, due: 0, orders: [] });
+      const r = rows.get(key);
+      r.due += due;
+      r.orders.push({ number: o.number, due, company: o.destinationLabel, supplier: o.supplier, accepted: !!l.poId, date: o.dateLocal });
+    }
+  }
+  return [...rows.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
 const COMPANIES = [{ key: 'ALL', label: 'All companies' }, ...PO_DESTINATIONS.map((d) => ({ key: d.stock, label: d.label }))];
 const inView = (o, view) => (view === 'all' ? true
   : view === 'attention' ? o.attention
@@ -137,13 +168,15 @@ export default function PurchaseOrders({ user }) {
 
   const orders = data?.orders || [];
   const needle = q.trim().toLowerCase();
-  const shown = useMemo(() => orders.filter((o) => inView(o, view)
+  const filtered = useMemo(() => orders.filter((o) =>
     // An unknown destination is an error to see, so it shows under every company.
-    && (company === 'ALL' || !o.destinationStock || o.destinationStock === company)
+    (company === 'ALL' || !o.destinationStock || o.destinationStock === company)
     && (origin === 'all' || o.origin === origin)
     && (!needle || [o.number, o.supplier, ...o.lines.flatMap((l) => [l.productName, l.productCode, l.sku])]
-      .some((s) => String(s || '').toLowerCase().includes(needle)))), [orders, view, company, origin, needle]);
-  const count = (v) => orders.filter((o) => inView(o, v)).length;
+      .some((s) => String(s || '').toLowerCase().includes(needle)))), [orders, company, origin, needle]);
+  const shown = view === 'fragrances' ? [] : filtered.filter((o) => inView(o, view));
+  const fragrances = useMemo(() => byFragrance(filtered), [filtered]);
+  const count = (v) => (v === 'fragrances' ? byFragrance(orders).length : orders.filter((o) => inView(o, v)).length);
 
   return (
     <div className="container" style={{ paddingTop: 28 }}>
@@ -172,6 +205,25 @@ export default function PurchaseOrders({ user }) {
         </div>
       )}
 
+      {data?.drafts?.length > 0 && (
+        <div role="alert" style={{ marginBottom: 16, padding: '10px 14px', borderRadius: 8, fontSize: 12.5, color: '#fbbf24',
+          background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.4)' }}>
+          <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <AlertTriangle size={14} /> {data.drafts.length} order{data.drafts.length > 1 ? 's are' : ' is'} still a draft in Shopify — not ordered yet
+          </div>
+          <div style={{ marginTop: 4, color: 'var(--text-secondary)' }}>
+            Nothing on a draft is on order here. If the goods were ordered, open it in Shopify and press "Mark as ordered".
+          </div>
+          <div style={{ marginTop: 6, display: 'grid', gap: 2 }}>
+            {data.drafts.map((d) => (
+              <div key={d.number}><strong style={{ fontFamily: 'monospace' }}>{d.number}</strong>
+                <span style={{ color: 'var(--text-muted)' }}> · {d.supplier || 'no supplier'} · {d.destination || 'no destination'} · created {d.dateCreatedLocal} · {d.lineCount} line{d.lineCount === 1 ? '' : 's'}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 18 }}>
         <div role="group" aria-label="Which orders" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {VIEWS.map((v) => (
@@ -197,7 +249,12 @@ export default function PurchaseOrders({ user }) {
       </div>
 
       {loading && !data && <div className="card" style={{ color: 'var(--text-muted)', fontSize: 13 }}>Reading Shopify…</div>}
-      {data && shown.length === 0 && (
+      {data && view === 'fragrances' && (
+        <FragranceTable rows={fragrances} onOpenOrder={(n) => { setQ(n); setView('all'); }}
+          waiting={filtered.filter((o) => !['closed', 'cancelled'].includes(o.status)).flatMap((o) => o.lines).filter(waitsForPerson).length}
+          onShowAttention={() => setView('attention')} />
+      )}
+      {data && view !== 'fragrances' && shown.length === 0 && (
         <div className="card" style={{ color: 'var(--text-muted)', fontSize: 13 }}>
           {view === 'attention' ? 'Nothing needs attention.' : 'No purchase orders here.'}
         </div>
@@ -315,6 +372,62 @@ function OrderCard({ o, isOpen, onToggle, isAdmin, busy, history, onAccept, onTa
   );
 }
 
+// Every fragrance still coming, one row each, with the orders it is on. A row
+// the platform does not recognise yet still shows, by its Shopify code.
+function FragranceTable({ rows, onOpenOrder, waiting, onShowAttention }) {
+  const note = waiting > 0 && (
+    <div style={{ fontSize: 12, color: '#fbbf24', marginTop: 10 }}>
+      {waiting} fragrance line{waiting > 1 ? 's' : ''} on Shopify order{waiting > 1 ? 's' : ''} wait{waiting > 1 ? '' : 's'} for a person and {waiting > 1 ? 'are' : 'is'} not counted above.{' '}
+      <button type="button" onClick={onShowAttention} style={{ background: 'none', border: 'none', padding: 0, color: '#60a5fa', fontWeight: 700, cursor: 'pointer', fontSize: 12 }}>
+        See Needs attention
+      </button>
+    </div>
+  );
+  if (!rows.length) return <div className="card" style={{ color: 'var(--text-muted)', fontSize: 13 }}>No fragrance is on its way.{note}</div>;
+  const th = { textAlign: 'left', padding: '8px 10px', fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', letterSpacing: '0.04em', textTransform: 'uppercase' };
+  const td = { padding: '9px 10px', fontSize: 12.5, borderTop: '1px solid var(--border-color, rgba(148,163,184,0.18))', verticalAlign: 'top' };
+  const total = rows.reduce((s, r) => s + (r.unit === 'mL' ? r.due : 0), 0);
+  return (
+    <div className="card" style={{ position: 'relative', overflowX: 'auto' }}>
+      <GlowingEffect spread={35} glow={false} disabled={false} proximity={80} inactiveZone={0.1} borderWidth={1.5} />
+      <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginBottom: 10 }}>
+        {rows.length} fragrance{rows.length > 1 ? 's' : ''} on the way · {qty(total, 'mL')} in all, from the open orders shown
+      </div>
+      <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+        <thead>
+          <tr><th style={th}>Fragrance</th><th style={{ ...th, textAlign: 'right' }}>Still coming</th><th style={{ ...th, textAlign: 'right' }}>In stock now</th><th style={th}>On orders</th></tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key}>
+              <td style={td}>
+                <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{r.name}</div>
+                {r.code && <div style={{ fontFamily: 'monospace', fontSize: 11, color: 'var(--text-muted)' }}>{r.code}</div>}
+              </td>
+              <td style={{ ...td, textAlign: 'right', fontWeight: 800, color: '#60a5fa', whiteSpace: 'nowrap' }}>{qty(r.due, r.unit)}</td>
+              <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap', color: Number(r.stock) < 0 ? '#f87171' : 'var(--text-secondary)' }}>
+                {r.stock == null ? '—' : qty(r.stock, r.unit)}
+              </td>
+              <td style={td}>
+                {r.orders.map((x, i) => (
+                  <div key={i} style={{ whiteSpace: 'nowrap' }}>
+                    <button type="button" onClick={() => onOpenOrder(x.number)} title="Show this order"
+                      style={{ background: 'none', border: 'none', padding: 0, color: '#60a5fa', fontFamily: 'monospace', fontWeight: 700, cursor: 'pointer', fontSize: 12 }}>
+                      {x.number}
+                    </button>
+                    <span style={{ color: 'var(--text-muted)', fontSize: 11.5 }}> {qty(x.due, r.unit)} · {x.company || '?'} · {x.supplier || 'no supplier'} · {x.date}{x.accepted ? '' : ' · not accepted yet'}</span>
+                  </div>
+                ))}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {note}
+    </div>
+  );
+}
+
 function lineStatus(l) {
   switch (l.state) {
     case 'waiting': return { text: l.autoReady ? 'Waiting — it is accepted by itself on the next read' : 'Waiting to accept', color: '#fbbf24' };
@@ -352,6 +465,11 @@ function LineRow({ o, l, isAdmin, busy, events, onTakeNew, onReceive, onCorrect,
             {l.missing && isOpenLine && <span style={{ color: '#f87171' }}> · no longer in Shopify — cancel it unless it really is coming</span>}
             {l.automatic && <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> · accepted automatically</span>}
           </div>
+          {NOT_LITRES.test(l.sku || '') && !['cancelled', 'received', 'closed_short'].includes(l.state) && (
+            <div style={{ fontSize: 11.5, color: '#fbbf24', marginTop: 4, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <AlertTriangle size={12} /> PO oil should be in litres (SA_1L): this line is {l.bottles != null ? `${l.bottles} × ${l.bottleMl} mL = ${qty(l.incomingQty, 'mL')}` : 'not in litres'}. Check it in Shopify.
+            </div>
+          )}
           {l.state === 'not_registered' && isAdmin && (
             <button type="button" onClick={() => onRegister(l)} style={{ marginTop: 4, background: 'none', border: 'none', padding: 0, color: '#60a5fa', fontWeight: 700, cursor: 'pointer', fontSize: 11.5 }}>
               Register now

@@ -274,7 +274,16 @@ async function readIncomingPurchaseOrders(productsOrPromise) {
   }
   const liveLineIds = new Set(live.flatMap((po) => po.lineItems.nodes.map((l) => l.id)));
 
-  return { orders, liveLineIds };
+  // Drafts are not commitments, so nothing on them is accepted. But a draft
+  // left behind once the goods were ordered is how #PO327 and #PO328 sat for
+  // three weeks while their oil arrived (15 Dec 2026). Shown, never tracked.
+  const drafts = raw
+    .filter((po) => po.status === 'DRAFT' && !po.archivedAt && sydneyDate(po.dateCreated) >= SINCE)
+    .map((po) => ({ number: po.name, supplier: po.origin?.supplierName || null, destination: po.destination?.name || null,
+      dateCreatedLocal: sydneyDate(po.dateCreated), lineCount: po.lineItems.nodes.length }))
+    .sort((a, b) => b.dateCreatedLocal.localeCompare(a.dateCreatedLocal));
+
+  return { orders, liveLineIds, drafts };
 }
 
 /**

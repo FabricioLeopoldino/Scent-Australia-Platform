@@ -357,6 +357,7 @@ router.get('/purchase-orders/overview', async (req, res) => {
     const orders = buildOrders({ read, rows: await loadRows(), regs, since });
     res.json({
       ok: !!read, error: shopifyError, readAt: new Date().toISOString(), autoAcceptSince: since, autoAccepted, orders,
+      drafts: read?.drafts || [],
       attention: orders.filter((o) => o.attention).length,
     });
   } catch (e) {
