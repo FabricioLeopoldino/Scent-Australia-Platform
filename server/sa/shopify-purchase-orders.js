@@ -70,7 +70,7 @@ const QUERY = `
           nodes {
             id totalQuantity supplierSku
             unitCost { amount }
-            inventoryItem { variant { sku title } }
+            inventoryItem { id variant { sku title } }
           }
         }
       }
@@ -115,6 +115,61 @@ async function fetchAllPurchaseOrders() {
     after = conn.pageInfo.endCursor;
   }
   throw new Error('More purchase orders than this can page through (2,500+). Raise the limit before trusting this screen.');
+}
+
+const RECEIPTS = `
+  query Receipts($id: ID!) {
+    node(id: $id) {
+      ... on InventoryPurchaseOrder {
+        transfers(first: 5) {
+          pageInfo { hasNextPage }
+          nodes {
+            name
+            shipments(first: 10) {
+              pageInfo { hasNextPage }
+              nodes {
+                name dateReceived
+                lineItems(first: 100) { pageInfo { hasNextPage } nodes { acceptedQuantity inventoryItem { id } } }
+              }
+            }
+          }
+        }
+      }
+    }
+  }`;
+
+/**
+ * What Shopify says was RECEIVED on one purchase order: inventoryItemId →
+ * { accepted, shipments }, accepted in Shopify units (bottles for an oil).
+ * Receiving happens on the order's transfers, one shipment at a time, and a
+ * shipment names the item, not the PO line (verified 15 Dec 2026 on #PO320).
+ * Rejected units are not stock and are not counted.
+ *
+ * One order per call: the whole store in one query costs over 1000, the
+ * limit; one order costs 264 of a bucket of 2000 that refills at 100 a
+ * second. A list cut short THROWS: a missing shipment would read as "not
+ * received" and a missing line as zero, both silently wrong.
+ */
+async function readReceipts(poGid) {
+  const node = (await shopifyGraphQL(RECEIPTS, { id: poGid })).node;
+  if (!node) throw new Error(`Purchase order ${poGid} is not in Shopify`);
+  const byItem = new Map();
+  if (node.transfers.pageInfo.hasNextPage) throw new Error(`${poGid} has more transfers than can be read at once`);
+  for (const t of node.transfers.nodes) {
+    if (t.shipments.pageInfo.hasNextPage) throw new Error(`${t.name} has more shipments than can be read at once`);
+    for (const sh of t.shipments.nodes) {
+      if (sh.lineItems.pageInfo.hasNextPage) throw new Error(`${sh.name} has more lines than can be read at once`);
+      for (const l of sh.lineItems.nodes) {
+        const id = l.inventoryItem?.id;
+        if (!id || !(l.acceptedQuantity > 0)) continue;
+        const r = byItem.get(id) || { accepted: 0, shipments: [] };
+        r.accepted += l.acceptedQuantity;
+        r.shipments.push(sh.name);
+        byItem.set(id, r);
+      }
+    }
+  }
+  return byItem;
 }
 
 /**
@@ -200,6 +255,7 @@ async function readIncomingPurchaseOrders(productsOrPromise) {
       const r = resolveLine(l, bySku);
       return {
         lineId: l.id,
+        inventoryItemId: l.inventoryItem?.id || null, // what a Shopify receipt names: its shipments carry the item, not the line
         sku: r.sku || null,
         supplierSku: l.supplierSku || null,
         title: l.inventoryItem?.variant?.title || null,
@@ -294,4 +350,4 @@ async function readIncomingPurchaseOrders(productsOrPromise) {
  */
 const costPerMl = (unitCost, perUnit) => (unitCost > 0 && perUnit > 0 ? unitCost / perUnit : null);
 
-export { readIncomingPurchaseOrders, resolveLine, costPerMl, VARIANT_ML, API_VERSION, SINCE };
+export { readIncomingPurchaseOrders, readReceipts, resolveLine, costPerMl, VARIANT_ML, API_VERSION, SINCE };

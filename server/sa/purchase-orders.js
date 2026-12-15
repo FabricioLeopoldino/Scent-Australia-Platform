@@ -12,9 +12,10 @@
 // index.js. H4 changes where things are done, not what they do to stock (R1).
 import express from 'express';
 import { saPool as pool } from '../db.js';
-import { readIncomingPurchaseOrders, costPerMl, VARIANT_ML } from './shopify-purchase-orders.js';
-import { registrationsByProduct, recordMovement, recordRefusal, errorBody, qtyText, balancesAfterCommit } from './sectors.js';
-import { companyOf, sectorLabel, destinationByStock } from '../../shared/sectors.js';
+import { readIncomingPurchaseOrders, readReceipts, costPerMl, VARIANT_ML } from './shopify-purchase-orders.js';
+import { registrationsByProduct, recordMovement, recordRefusal, errorBody, qtyText, balancesAfterCommit, requireRegistered } from './sectors.js';
+import { companyOf, sectorLabel, destinationByStock, SECTOR_KEYS } from '../../shared/sectors.js';
+import { withinWarehouseHours } from '../../shared/warehouse-hours.js';
 
 export const router = express.Router();
 
@@ -48,6 +49,14 @@ export async function migratePurchaseOrders() {
     key TEXT PRIMARY KEY, value TEXT NOT NULL, set_at TIMESTAMPTZ DEFAULT NOW())`);
   await pool.query(`INSERT INTO app_settings (key, value) VALUES ('po_auto_accept_since', $1) ON CONFLICT (key) DO NOTHING`,
     [sydneyDate(Date.now())]);
+  // Receiving from Shopify (15 Dec 2026): what Shopify had received at the
+  // switch (baseline, never stock) and what it showed on the last read.
+  await pool.query(`CREATE TABLE IF NOT EXISTS po_shopify_receipts (
+    po_gid TEXT NOT NULL, inventory_item_id TEXT NOT NULL,
+    baseline INTEGER NOT NULL DEFAULT 0, accepted INTEGER NOT NULL DEFAULT 0,
+    updated_at TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY (po_gid, inventory_item_id))`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS po_shopify_receipt_orders (
+    po_gid TEXT PRIMARY KEY, read_after_arrival BOOLEAN NOT NULL DEFAULT false, updated_at TIMESTAMPTZ DEFAULT NOW())`);
 }
 
 async function autoAcceptSince() {
@@ -55,14 +64,14 @@ async function autoAcceptSince() {
     || sydneyDate(Date.now());
 }
 
-async function loadProducts() {
+export async function loadProducts() {
   return (await pool.query(
     `SELECT id, "productCode", name, "currentStock", unit, "shopifySkus", "skuMultipliers", "unitPerBox", status, category
        FROM products WHERE status = 'active'`)).rows
     .map((r) => ({ ...r, shopifySkus: json(r.shopifySkus), skuMultipliers: json(r.skuMultipliers) }));
 }
 
-async function loadRows(db = pool) {
+export async function loadRows(db = pool) {
   return (await db.query(`
     SELECT po.id, po.product_id, po.order_number, po.quantity::float AS q, po.quantity_received::float AS rec, po.status,
            po.closed_short, po.closed_short_reason, po.cancel_reason, po.cancelled_at, po.cancelled_by,
@@ -321,6 +330,270 @@ async function markMissing(read, rows) {
   if (back.length) await pool.query(`UPDATE purchase_orders SET shopify_missing_since = NULL WHERE id = ANY($1::int[])`, [back]);
 }
 
+// ── Receiving from Shopify (owner, 15 Dec 2026) ──────────────────────────
+//
+// Shopify is the truth from the order to the receipt: Payal receives in
+// Shopify, and the platform takes the receipt from there. Three rules keep it
+// from ever counting a litre twice or inventing one:
+//
+//   1. BASELINE. On the first run, what Shopify had already received on every
+//      order is written down and never becomes stock. Before the switch the
+//      platform was where receipts were recorded; those litres are in already.
+//   2. DIFFERENCE. What comes in is what Shopify received since the baseline,
+//      capped at what Shopify received minus what the platform already has on
+//      the line (its receipts, and any typed by hand on the same order and oil).
+//      #PO327: received here 250 L on 15 Dec; Shopify later 250 → 0 comes in.
+//   3. NEVER DOWN. Shopify showing less than the platform is a warning for a
+//      person, never a removal. More than the line still expects is a warning
+//      too: a line never receives past its quantity.
+//
+// Per order, per Shopify item: a shipment names the item, not the PO line, so
+// an order with the same oil on three lines (#PO325's Wild Lily) is one sum.
+
+/**
+ * The decision for one order's item, offline and pure (the regression runs it).
+ *   accepted, baseline  Shopify units received now / at the baseline
+ *   perUnit             product units per Shopify unit (1000 mL per 1 L bottle)
+ *   rows                the accepted lines of this item: { id, q, rec, status, missing }
+ *   handReceived        received by hand on the same order and oil, in product units
+ *   arrived             Shopify has the order Transferred
+ * Returns { allocations: [{ rowId, qty }], over, short } in product units.
+ */
+export function planReceipt({ accepted, baseline, perUnit, rows, handReceived = 0, arrived = false }) {
+  const acc = accepted * perUnit;
+  const base = baseline * perUnit;
+  const here = rows.reduce((s, r) => s + (r.rec || 0), 0) + handReceived;
+  const wanted = Math.min(acc - base, acc - here);
+  const allocations = [];
+  let left = wanted > 0.001 ? wanted : 0;
+  for (const r of [...rows].sort((a, b) => a.id - b.id)) {
+    if (left <= 0.001) break;
+    if (!['pending', 'partial'].includes(r.status) || r.missing) continue;
+    const due = r.q - (r.rec || 0);
+    if (due <= 0.001) continue;
+    const qty = Math.min(due, left);
+    allocations.push({ rowId: r.id, qty });
+    left -= qty;
+  }
+  return {
+    allocations,
+    over: left > 0.001 ? left : 0,
+    // Only once Shopify has moved since the baseline: an old order's history
+    // is not news.
+    short: arrived && acc !== base && acc < here - 0.001 ? here - acc : 0,
+  };
+}
+
+async function receivingSince() {
+  return (await pool.query(`SELECT value FROM app_settings WHERE key = 'po_shopify_receiving_since'`)).rows[0]?.value || null;
+}
+
+/** The accepted rows of each order's Shopify item: `${gid}|${itemId}` → { line, rows }. */
+function itemGroups(o, rows) {
+  const byLine = new Map(rows.filter((r) => r.shopify_line_id).map((r) => [r.shopify_line_id, r]));
+  const groups = new Map();
+  for (const l of o.lines) {
+    const r = byLine.get(l.lineId);
+    if (!l.inventoryItemId || !r) continue;
+    const key = `${o.shopifyId}|${l.inventoryItemId}`;
+    if (!groups.has(key)) groups.set(key, { itemId: l.inventoryItemId, perUnit: l.perUnit, productId: r.product_id, rows: [] });
+    groups.get(key).rows.push(r);
+  }
+  return groups;
+}
+
+const handReceivedFor = (hand, o, productId) =>
+  (hand.get(`${poDigits(o.number)}|${productId}`) || []).reduce((s, r) => s + (Number(r.rec) || 0), 0);
+
+/**
+ * Take Shopify's receipts in. Runs inside every read (page, Demand Planning)
+ * and every 15 minutes in warehouse hours. Returns what came in and the orders
+ * that could not be read or received, for the screen.
+ */
+// readFn: the Shopify read; a test passes its own to stand in for a receipt.
+export async function autoReceive(read, readFn = readReceipts) {
+  const out = { received: [], failed: [] };
+  const seeded = await receivingSince();
+  const rows = await loadRows();
+  const orderRecs = new Map((await pool.query(`SELECT po_gid, read_after_arrival FROM po_shopify_receipt_orders`)).rows.map((r) => [r.po_gid, r.read_after_arrival]));
+  const checked = new Set([...orderRecs].filter(([, v]) => v).map(([k]) => k));
+  const hasOpen = (o) => o.lines.some((l) => rows.some((r) => r.shopify_line_id === l.lineId && ['pending', 'partial'].includes(r.status)));
+  // Orders with nothing in transit are not read: no transfer, or arrived and
+  // read once since, with nothing open here. That keeps it to a few calls.
+  const targets = read.orders.filter((o) => o.transfers.length > 0
+    && (!seeded || !o.arrivedInShopify || hasOpen(o) || !checked.has(o.shopifyId)));
+
+  // Four at a time: 4 × 264 stays inside Shopify's bucket of 2000, and the
+  // reads overlap instead of queueing (9 in a row took 11 s on 15 Dec).
+  const receipts = new Map();
+  for (let i = 0; i < targets.length; i += 4) {
+    await Promise.all(targets.slice(i, i + 4).map(async (o) => {
+      try {
+        receipts.set(o.shopifyId, await readFn(o.shopifyId));
+      } catch (e) {
+        out.failed.push({ number: o.number, error: `Could not read its receipts in Shopify: ${e.message}` });
+      }
+    }));
+  }
+
+  if (!seeded) {
+    // Rule 1. One transaction, so a run that starts while this one is writing
+    // either sees no setting (and seeds the same values) or every baseline.
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      for (const o of targets) {
+        const got = receipts.get(o.shopifyId);
+        if (!got) throw new Error(`${o.number} could not be read; the baseline waits for the next read`);
+        for (const l of o.lines) {
+          if (!l.inventoryItemId) continue;
+          const n = got.get(l.inventoryItemId)?.accepted || 0;
+          await client.query(
+            `INSERT INTO po_shopify_receipts (po_gid, inventory_item_id, baseline, accepted) VALUES ($1,$2,$3,$3)
+             ON CONFLICT (po_gid, inventory_item_id) DO NOTHING`, [o.shopifyId, l.inventoryItemId, n]);
+        }
+        await client.query(
+          `INSERT INTO po_shopify_receipt_orders (po_gid, read_after_arrival) VALUES ($1,$2)
+           ON CONFLICT (po_gid) DO NOTHING`, [o.shopifyId, o.arrivedInShopify]);
+      }
+      await client.query(`INSERT INTO app_settings (key, value) VALUES ('po_shopify_receiving_since', $1) ON CONFLICT (key) DO NOTHING`,
+        [new Date().toISOString()]);
+      await client.query(
+        `INSERT INTO audit_log (user_id, action, entity_type, entity_id, entity_name, details)
+         VALUES (NULL, 'po_shopify_receiving_started', 'purchase_order', NULL, 'Shopify receiving', $1)`,
+        [JSON.stringify({ orders: targets.length })]);
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      out.failed.push({ number: '—', error: `Receiving from Shopify could not start: ${e.message}` });
+    } finally {
+      client.release();
+    }
+    return out;
+  }
+
+  // Worked out first without a lock, from what was loaded above: most reads
+  // have nothing to write, and then no transaction is opened at all.
+  const pairs = new Map((await pool.query(`SELECT po_gid, inventory_item_id, baseline, accepted FROM po_shopify_receipts`)).rows
+    .map((r) => [`${r.po_gid}|${r.inventory_item_id}`, { baseline: Number(r.baseline), accepted: Number(r.accepted) }]));
+  const handAll = handTypedIndex(rows);
+  const needsWrite = (o, got) => orderRecs.get(o.shopifyId) !== o.arrivedInShopify
+    || [...itemGroups(o, rows)].some(([key, g]) => {
+      const accepted = got.get(g.itemId)?.accepted || 0;
+      const p = pairs.get(key);
+      if (!p || p.accepted !== accepted) return true;
+      return g.perUnit > 0 && planReceipt({
+        accepted, baseline: p.baseline, perUnit: g.perUnit, arrived: o.arrivedInShopify,
+        rows: g.rows.map((r) => ({ id: r.id, q: r.q, rec: r.rec, status: r.status, missing: !!r.shopify_missing_since })),
+        handReceived: handReceivedFor(handAll, o, g.productId),
+      }).allocations.length > 0;
+    });
+
+  for (const o of targets) {
+    const got = receipts.get(o.shopifyId);
+    if (!got || !needsWrite(o, got)) continue;
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      // Locked, then re-read: a second read running at the same moment waits
+      // here and then sees what this one received (rule 2 holds under races).
+      const ids = rows.filter((r) => r.shopify_po_gid === o.shopifyId).map((r) => r.id);
+      if (ids.length) await client.query(`SELECT id FROM purchase_orders WHERE id = ANY($1::int[]) ORDER BY id FOR UPDATE`, [ids]);
+      const fresh = await loadRows(client);
+      const hand = handTypedIndex(fresh);
+      const base = new Map((await client.query(
+        `SELECT inventory_item_id, baseline FROM po_shopify_receipts WHERE po_gid = $1`, [o.shopifyId])).rows
+        .map((r) => [r.inventory_item_id, Number(r.baseline)]));
+      const done = [];
+      for (const g of [...itemGroups(o, fresh).values()].sort((a, b) => a.productId - b.productId)) {
+        const accepted = got.get(g.itemId)?.accepted || 0;
+        await client.query(
+          `INSERT INTO po_shopify_receipts (po_gid, inventory_item_id, baseline, accepted) VALUES ($1,$2,0,$3)
+           ON CONFLICT (po_gid, inventory_item_id) DO UPDATE SET accepted = EXCLUDED.accepted, updated_at = NOW()`,
+          [o.shopifyId, g.itemId, accepted]);
+        if (!(g.perUnit > 0)) continue;
+        const plan = planReceipt({
+          accepted, baseline: base.get(g.itemId) || 0, perUnit: g.perUnit, arrived: o.arrivedInShopify,
+          rows: g.rows.map((r) => ({ id: r.id, q: r.q, rec: r.rec, status: r.status, missing: !!r.shopify_missing_since })),
+          handReceived: handReceivedFor(hand, o, g.productId),
+        });
+        for (const a of plan.allocations) {
+          const shipments = [...new Set(got.get(g.itemId)?.shipments || [])].join(', ');
+          const r = await receiveLine(client, {
+            poId: a.rowId, quantity: a.qty, receivedBy: AUTO_BY, notes: `Received in Shopify${shipments ? ` (${shipments})` : ''}`,
+          });
+          done.push({ number: o.number, productCode: r.product.productCode, name: r.product.name, quantity: a.qty, unit: r.product.unit });
+        }
+      }
+      await client.query(
+        `INSERT INTO po_shopify_receipt_orders (po_gid, read_after_arrival) VALUES ($1,$2)
+         ON CONFLICT (po_gid) DO UPDATE SET read_after_arrival = EXCLUDED.read_after_arrival, updated_at = NOW()`,
+        [o.shopifyId, o.arrivedInShopify]);
+      await client.query('COMMIT');
+      out.received.push(...done);
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      // Not recorded as a refusal: it would be written again on every read.
+      // The screen shows it on each read until someone puts it right.
+      out.failed.push({ number: o.number, error: e.message });
+    } finally {
+      client.release();
+    }
+  }
+  if (out.received.length) {
+    console.log(`[shopify-receiving] ${out.received.length} line(s) received from Shopify: ${[...new Set(out.received.map((r) => r.number))].join(', ')}`);
+  }
+  return out;
+}
+
+/**
+ * What Shopify and the platform disagree on, from what was last read
+ * (po_shopify_receipts) — no Shopify call, so it shows on every read.
+ */
+export async function receiptWarnings(read, rows) {
+  if (!read || !(await receivingSince())) return [];
+  const pairs = new Map((await pool.query(`SELECT po_gid, inventory_item_id, baseline, accepted FROM po_shopify_receipts`)).rows
+    .map((r) => [`${r.po_gid}|${r.inventory_item_id}`, { baseline: Number(r.baseline), accepted: Number(r.accepted) }]));
+  const hand = handTypedIndex(rows);
+  const out = [];
+  for (const o of read.orders) {
+    for (const [key, g] of itemGroups(o, rows)) {
+      const p = pairs.get(key);
+      if (!p || !(g.perUnit > 0)) continue;
+      const plan = planReceipt({
+        accepted: p.accepted, baseline: p.baseline, perUnit: g.perUnit, arrived: o.arrivedInShopify,
+        rows: g.rows.map((r) => ({ id: r.id, q: r.q, rec: r.rec, status: r.status, missing: !!r.shopify_missing_since })),
+        handReceived: handReceivedFor(hand, o, g.productId),
+      });
+      const name = g.rows[0].product_name;
+      const unit = g.rows[0].unit;
+      if (plan.short) out.push({ number: o.number, name, kind: 'short',
+        text: `Shopify shows ${qtyText(p.accepted * g.perUnit, unit)} received; the platform has ${qtyText(p.accepted * g.perUnit + plan.short, unit)}. Check what really arrived.` });
+      if (plan.over) out.push({ number: o.number, name, kind: 'over',
+        text: `Shopify received ${qtyText(plan.over, unit)} more than this order still expects here. Check the quantity in Shopify.` });
+    }
+  }
+  return out;
+}
+
+/**
+ * The background read: every 15 minutes in warehouse hours, production only,
+ * so a receipt in Shopify reaches the stock without anyone opening a page.
+ * Inside the window the database is awake anyway (the keep-alive ping).
+ */
+export function startShopifyReceiving() {
+  if (process.env.NODE_ENV !== 'production') return;
+  setInterval(async () => {
+    if (!withinWarehouseHours()) return;
+    try {
+      const { autoReceived } = await sync(null);
+      for (const f of autoReceived.failed) console.error(`[shopify-receiving] ${f.number}: ${f.error}`);
+    } catch (e) {
+      console.error('[shopify-receiving] read failed:', e.message);
+    }
+  }, 15 * 60 * 1000);
+}
+
 /** Read Shopify, accept what is clean, flag what vanished. read is null when Shopify could not be read. */
 async function sync(user) {
   // Shopify is read WHILE the database loads, not after (7 Nov 2026). A
@@ -333,12 +606,14 @@ async function sync(user) {
   const read = outcome.r || null;
   const shopifyError = outcome.e ? outcome.e.message : null;
   let autoAccepted = [];
+  let autoReceived = { received: [], failed: [] };
   if (read) {
     const rows = await loadRows();
     autoAccepted = await autoAccept(read, rows, regs, since, user);
     await markMissing(read, rows);
+    autoReceived = await autoReceive(read);
   }
-  return { read, regs, since, shopifyError, autoAccepted };
+  return { read, regs, since, shopifyError, autoAccepted, autoReceived };
 }
 
 const notTechnician = (req, res) => {
@@ -353,11 +628,15 @@ const notTechnician = (req, res) => {
 router.get('/purchase-orders/overview', async (req, res) => {
   if (!notTechnician(req, res)) return;
   try {
-    const { read, regs, since, shopifyError, autoAccepted } = await sync(req.user);
-    const orders = buildOrders({ read, rows: await loadRows(), regs, since });
+    const { read, regs, since, shopifyError, autoAccepted, autoReceived } = await sync(req.user);
+    const rows = await loadRows();
+    const orders = buildOrders({ read, rows, regs, since });
     res.json({
       ok: !!read, error: shopifyError, readAt: new Date().toISOString(), autoAcceptSince: since, autoAccepted, orders,
       drafts: read?.drafts || [],
+      autoReceived: autoReceived.received,
+      receiptProblems: [...autoReceived.failed, ...await receiptWarnings(read, rows)],
+      receivingSince: await receivingSince(),
       attention: orders.filter((o) => o.attention).length,
     });
   } catch (e) {
@@ -545,6 +824,127 @@ router.get('/purchase-orders/history', async (req, res) => {
   }
 });
 
+// ── Receiving a line ─────────────────────────────────────────────────────
+
+/**
+ * Receive `quantity` on one PO line, inside the caller's transaction. One
+ * path for the two ways a receipt happens: a person (POST
+ * /purchase-orders/:poId/receive, a line typed by hand before H4) and Shopify
+ * (autoReceive below). It was the body of that route until 15 Dec 2026, moved
+ * here unchanged except that a refusal throws instead of answering.
+ *   lines      [{ to, quantity }]: an oil split across stocks (S7); none = all to the PO's stock
+ *   txUserId   the ledger row's user (the person's id, or null for Shopify)
+ *   actor      who did it, for the movements and the audit: a user, or null for Shopify
+ */
+export async function receiveLine(client, { poId, quantity, lines, notes, receivedBy, txUserId = null, actor = null }) {
+  const split = Array.isArray(lines) && lines.length
+    ? lines.map((l) => ({ to: l?.to, quantity: parseFloat(l?.quantity) })) : null;
+  const linesTotal = split ? split.reduce((s, l) => s + (l.quantity || 0), 0) : null;
+  const receivedQty = split && (quantity == null || quantity === '') ? linesTotal : parseFloat(quantity);
+  if (!receivedQty || isNaN(receivedQty) || receivedQty <= 0) throw bad('quantityReceived must be a positive number');
+
+  // FOR UPDATE: two receipts of the same PO at once queue here, so the
+  // second sees what the first received and cannot over-receive.
+  const po = (await client.query('SELECT * FROM purchase_orders WHERE id = $1 FOR UPDATE', [poId])).rows[0];
+  if (!po) throw Object.assign(new Error('Purchase order not found'), { status: 404 });
+  // A cancelled line keeps its row (H4 R5), and a closed-short one its
+  // quantity: what is left on them is not coming, so nothing is received.
+  if (!['pending', 'partial'].includes(po.status)) {
+    throw bad(`${po.order_number} is ${po.closed_short ? 'closed short' : po.status}: nothing more is received on it.`);
+  }
+  const alreadyReceived = parseFloat(po.quantity_received) || 0;
+  const remaining = parseFloat(po.quantity) - alreadyReceived;
+  if (receivedQty > remaining + 0.001) {
+    throw bad(`Cannot receive ${receivedQty} — only ${remaining.toFixed(3)} remaining on this PO (ordered: ${po.quantity}, already received: ${alreadyReceived})`);
+  }
+
+  // FOR UPDATE prevents concurrent receives on the same product from reading stale stock.
+  const product = (await client.query('SELECT * FROM products WHERE id = $1 FOR UPDATE', [po.product_id])).rows[0];
+  if (!product) throw Object.assign(new Error('Product not found'), { status: 404 });
+
+  // An oil goes where its lines say — with none, all of it to the PO's stock
+  // (SA for a manual PO). Lines that do not add up to what arrived are a typing
+  // error and are refused (S7); so is a line into a company where the oil is
+  // not registered (S6) — the main store needs none.
+  let receiptLines = null;
+  if (product.category === 'OILS') {
+    // A Shopify PO's destination names the company (P6, shared/sectors.js):
+    // a line outside its stocks is refused, recorded and explained (owner,
+    // 30 Oct: "registrar e bloquear e alertar").
+    const dest = destinationByStock(po.destination_stock);
+    receiptLines = split || [{ to: dest?.stock || 'SA', quantity: receivedQty }];
+    if (receiptLines.some((l) => !SECTOR_KEYS.includes(l.to) || !(l.quantity > 0))) throw bad('Each line needs a stock and a quantity above zero');
+    const total = receiptLines.reduce((s, l) => s + l.quantity, 0);
+    if (Math.abs(total - receivedQty) > 0.001) {
+      throw bad(`The lines add up to ${qtyText(total, product.unit)}; ${qtyText(receivedQty, product.unit)} arrived.`);
+    }
+    const outside = dest ? receiptLines.filter((l) => !dest.receiveInto.includes(l.to)) : [];
+    if (outside.length) {
+      const allowed = dest.receiveInto.map(sectorLabel).join(', ');
+      throw Object.assign(new Error(
+        `${po.order_number} is a purchase order for ${dest.label}. It can only be received into ${allowed}, `
+        + `not into ${outside.map((l) => sectorLabel(l.to)).join(', ')}.`), {
+        status: 400, code: 'WRONG_STOCK',
+        fix: `Receive it into ${allowed}. If part of this oil really belongs to another company, receive it here first, `
+          + 'then move that part with a Transfer in the Fragrance Library: the transfer records who moved it, when and why.',
+        refusal: {
+          productId: product.id, productName: product.name, type: 'receipt', reference: po.order_number,
+          stock: outside[0].to, quantity: outside.reduce((s, l) => s + l.quantity, 0), unit: product.unit,
+          destination: dest.label, allowed: dest.receiveInto,
+        },
+      });
+    }
+    for (const l of receiptLines) await requireRegistered(client, product.id, l.to);
+  } else if (split) {
+    throw bad('Only fragrance oil is split between stocks');
+  }
+
+  const newStock = parseFloat(product.currentStock || 0) + receivedQty;
+  await client.query('UPDATE products SET "currentStock" = $1, "stockBoxes" = $2 WHERE id = $3',
+    [newStock, Math.floor(newStock / (product.unitPerBox || 1)), product.id]);
+
+  const newQtyReceived = alreadyReceived + receivedQty;
+  const newStatus = newQtyReceived >= parseFloat(po.quantity) - 0.001 ? 'received' : 'partial';
+  await client.query(
+    `UPDATE purchase_orders SET quantity_received = $1, status = $2, received_at = NOW(), received_by = $3, updated_at = NOW() WHERE id = $4`,
+    [newQtyReceived, newStatus, receivedBy || null, po.id]);
+
+  // The ledger row names its PO line, so the line's history never depends on
+  // reading this note (H4 R2).
+  const tx = await client.query(
+    `INSERT INTO transactions
+     (product_id, product_code, product_name, category, type, quantity, unit, balance_after, notes, user_id, purchase_order_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+    [product.id, product.productCode || product.tag, product.name, product.category,
+     'add', receivedQty, product.unit || 'units', newStock,
+     `PO Received: ${po.order_number} - ${notes || 'Incoming order received'}${receivedBy ? ` (by ${receivedBy})` : ''}`,
+     txUserId, po.id]);
+
+  // One ledger row for the total, one movement per line — the SA line too, for
+  // the history. The PO's Shopify cost travels with each (S8).
+  for (const l of receiptLines || []) {
+    await recordMovement(client, {
+      productId: product.id, from: 'SUPPLIER', to: l.to, quantity: l.quantity, kind: 'receipt',
+      reference: po.order_number, costPerUnit: po.cost_per_unit == null ? null : Number(po.cost_per_unit),
+      transactionId: tx.rows[0].id, userId: actor?.id ?? null,
+    });
+  }
+
+  // Inside the transaction: if this fails the whole receipt rolls back.
+  await client.query(
+    `INSERT INTO audit_log (user_id, action, entity_type, entity_id, entity_name, details)
+     VALUES ($1, 'po_received', 'product', $2, $3, $4)`,
+    [actor?.id ?? null, product.id, product.name, JSON.stringify({
+      orderNumber: po.order_number, quantityReceived: receivedQty, totalQuantity: parseFloat(po.quantity),
+      receiveType: newStatus === 'received' ? 'full' : 'partial', unit: product.unit,
+      productCode: product.productCode || product.tag, category: product.category,
+      ...(receiptLines && { lines: receiptLines }),
+      ...(!actor && { by: AUTO_BY }),
+    })]);
+
+  return { po, product, newStock, status: newStatus, receiptLines, receivedQty };
+}
+
 // ── POST /purchase-orders/:poId/correct — R4, owner 5 Nov ("pode ser").
 // Takes back part of a receipt that never arrived. It comes off the stock(s)
 // that receipt went into, under Adjust's limits: SA may go negative, a MUSE
@@ -568,6 +968,11 @@ router.post('/purchase-orders/:poId/correct', async (req, res) => {
     const po = (await client.query(`SELECT * FROM purchase_orders WHERE id = $1 FOR UPDATE`, [req.params.poId])).rows[0];
     if (!po) throw Object.assign(new Error('Purchase order line not found'), { status: 404 });
     if (po.status === 'cancelled') throw bad('A cancelled line has no receipt to correct');
+    // A Shopify order's receipts come from Shopify (15 Dec 2026). Taking one back
+    // here would be undone on the next read, which takes in what Shopify shows.
+    if (po.shopify_line_id) {
+      throw bad(`${po.order_number} is a Shopify order: its receipts come from Shopify. If stock came in that is not on the shelf, remove it with Adjust stock and say why.`);
+    }
     const product = (await client.query('SELECT * FROM products WHERE id = $1 FOR UPDATE', [po.product_id])).rows[0];
     const received = Number(po.quantity_received) || 0;
     if (qty > received + 0.001) {

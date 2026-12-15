@@ -27,7 +27,7 @@ const STATUS = {
   info: { label: 'Not tracked here', color: '#94a3b8' },
 };
 const ALERT = {
-  record_here: { text: 'Received in Shopify — record it here', color: '#f87171', bg: 'rgba(239,68,68,0.1)', border: 'rgba(239,68,68,0.4)' },
+  record_here: { text: 'Finished in Shopify, but lines here are still open — if nothing more is coming, close them short', color: '#f87171', bg: 'rgba(239,68,68,0.1)', border: 'rgba(239,68,68,0.4)' },
   finish_in_shopify: { text: 'Received here — finish the transfer in Shopify', color: '#fbbf24', bg: 'rgba(245,158,11,0.1)', border: 'rgba(245,158,11,0.4)' },
 };
 const VIEWS = [
@@ -102,6 +102,9 @@ export default function PurchaseOrders({ user }) {
       if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
       setData(body);
       setStale(false);
+      if (body.autoReceived?.length) {
+        showToast(`Received from Shopify: ${body.autoReceived.map((r) => `${r.name} ${qty(r.quantity, r.unit)} (${r.number})`).join(', ')}`, 'success');
+      }
       if (body.autoAccepted?.length) {
         showToast(`${body.autoAccepted.length} line(s) accepted automatically: ${[...new Set(body.autoAccepted.map((a) => a.number))].join(', ')}`, 'success');
       }
@@ -184,8 +187,8 @@ export default function PurchaseOrders({ user }) {
         <div>
           <h2 className="page-title" style={{ margin: 0 }}>Purchase Orders</h2>
           <p style={{ color: 'var(--text-secondary)', fontSize: 13, marginTop: 6, maxWidth: 720, lineHeight: 1.6 }}>
-            Every order is raised in Shopify. A clean line is accepted here by itself; receive it, correct a receipt or
-            cancel a line below. An order closes when Shopify has it Transferred and everything here is finished.
+            Every order is raised and received in Shopify. A clean line is accepted here by itself, and what is received
+            in Shopify comes into stock by itself. An order closes when Shopify has it Transferred and everything here is finished.
           </p>
         </div>
         <button className="btn btn-secondary" onClick={() => load()} disabled={loading} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -202,6 +205,23 @@ export default function PurchaseOrders({ user }) {
             : data.ok ? `Shopify connected — read at ${when(data.readAt)}`
             : `Could not read Shopify: ${data.error || 'no answer'}. The orders the platform already holds are shown; nothing new can come in until it answers.`}
           {data.attention > 0 && <span style={{ marginLeft: 10, color: '#fbbf24' }}>· {data.attention} need attention</span>}
+        </div>
+      )}
+
+      {data?.receiptProblems?.length > 0 && (
+        <div role="alert" style={{ marginBottom: 16, padding: '10px 14px', borderRadius: 8, fontSize: 12.5, color: '#f87171',
+          background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.35)' }}>
+          <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <AlertTriangle size={14} /> Shopify and the platform do not agree on {data.receiptProblems.length} receipt{data.receiptProblems.length > 1 ? 's' : ''}
+          </div>
+          <div style={{ marginTop: 4, color: 'var(--text-secondary)' }}>Nothing was taken off stock. Check each one and put it right in Shopify, or tell Fabricio.</div>
+          <div style={{ marginTop: 6, display: 'grid', gap: 2 }}>
+            {data.receiptProblems.map((p, i) => (
+              <div key={i}><strong style={{ fontFamily: 'monospace' }}>{p.number}</strong>{p.name ? <strong> · {p.name}</strong> : null}
+                <span style={{ color: 'var(--text-secondary)' }}> — {p.text || p.error}</span>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -448,8 +468,11 @@ function lineStatus(l) {
 function LineRow({ o, l, isAdmin, busy, events, onTakeNew, onReceive, onCorrect, onCancel, onRegister }) {
   const s = lineStatus(l);
   const isOpenLine = ['on_order', 'part'].includes(l.state);
-  const canReceive = isAdmin && isOpenLine && !l.missing && !l.changedInShopify && l.due > 0;
-  const canCorrect = isAdmin && l.poId && l.received > 0 && l.state !== 'cancelled';
+  // A Shopify order is received in Shopify, and the platform takes it from there
+  // (owner, 15 Dec 2026). Only an order typed by hand before H4 is received here.
+  const fromShopify = o.origin === 'shopify';
+  const canReceive = isAdmin && !fromShopify && isOpenLine && !l.missing && !l.changedInShopify && l.due > 0;
+  const canCorrect = isAdmin && !fromShopify && l.poId && l.received > 0 && l.state !== 'cancelled';
   const canCancel = isAdmin && isOpenLine;
   const small = { fontSize: 11, padding: '4px 10px' };
   return (
@@ -464,6 +487,7 @@ function LineRow({ o, l, isAdmin, busy, events, onTakeNew, onReceive, onCorrect,
             {s.text}
             {l.missing && isOpenLine && <span style={{ color: '#f87171' }}> · no longer in Shopify — cancel it unless it really is coming</span>}
             {l.automatic && <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> · accepted automatically</span>}
+            {fromShopify && isOpenLine && !l.missing && <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> · receive it in Shopify, it comes in here by itself</span>}
           </div>
           {NOT_LITRES.test(l.sku || '') && !['cancelled', 'received', 'closed_short'].includes(l.state) && (
             <div style={{ fontSize: 11.5, color: '#fbbf24', marginTop: 4, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>

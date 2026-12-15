@@ -6,7 +6,7 @@
 //   node scripts/regression-purchase-orders.js
 //
 // Importing the module opens a database pool lazily; nothing here connects.
-const { buildOrders, holdOf, poDigits, AUTO_BY } = await import('../server/sa/purchase-orders.js');
+const { buildOrders, holdOf, poDigits, AUTO_BY, planReceipt } = await import('../server/sa/purchase-orders.js');
 const { resolveLine } = await import('../server/sa/shopify-purchase-orders.js');
 
 let failed = 0;
@@ -189,6 +189,47 @@ console.log('\nOne Shopify line → a quantity (D1, the sale\'s rule)');
   record('… with one (1 L each): 400 = 400,000 mL', res('SA_RM_ETH_L', 400).qty === 400000);
   record('an oil code that is not a bottle size is refused', /not a known bottle size/.test(res('FRAG_ODD', 1).reason || ''));
   record('an unknown code is refused, with the code', /SA_XX_1/.test(res('SA_XX_1', 1).reason || ''));
+}
+
+
+console.log('\nReceiving from Shopify (owner, 15 Dec 2026): never twice, never invented, never down');
+{
+  const L = 1000; // mL per 1 L bottle
+  const row = (id, litres, rec, status = rec >= litres ? 'received' : rec > 0 ? 'partial' : 'pending', extra = {}) =>
+    ({ id, q: litres * L, rec: rec * L, status, ...extra });
+  const plan = (o) => planReceipt({ perUnit: L, baseline: 0, handReceived: 0, arrived: false, ...o });
+  const sum = (p) => p.allocations.reduce((s, a) => s + a.qty, 0) / L;
+
+  let p = plan({ accepted: 250, rows: [row(1, 250, 250)] });
+  record('#PO327: 250 L received here, Shopify then 250 → nothing comes in', p.allocations.length === 0 && !p.over && !p.short);
+  p = plan({ accepted: 250, rows: [row(1, 250, 200)] });
+  record('200 L received here, Shopify 250 → the 50 L difference comes in', sum(p) === 50 && p.allocations[0].rowId === 1);
+  p = plan({ accepted: 240, rows: [row(1, 250, 250)], arrived: true });
+  record('Shopify finished with 240, the platform has 250 → a warning of 10 L, nothing removed', p.allocations.length === 0 && p.short === 10 * L);
+  p = plan({ accepted: 240, rows: [row(1, 250, 250)], arrived: false });
+  record('… while Shopify is still receiving, no warning yet', p.short === 0);
+  p = plan({ accepted: 100, baseline: 100, rows: [row(1, 100, 0)] });
+  record('received in Shopify BEFORE the switch (baseline) → never becomes stock', p.allocations.length === 0);
+  p = plan({ accepted: 150, baseline: 100, rows: [row(1, 150, 0)] });
+  record('… and only what Shopify receives after it comes in: 50 L', sum(p) === 50);
+  p = plan({ accepted: 100, baseline: 100, rows: [row(1, 100, 100)], arrived: true });
+  record('an old order unchanged since the switch raises no warning', !p.short && !p.over);
+  p = plan({ accepted: 20, rows: [row(1, 20, 0)], handReceived: 20 * L });
+  record('received by hand under the FRAG code (#PO289) counts as received → nothing comes in', p.allocations.length === 0);
+  p = plan({ accepted: 21, rows: [row(1, 10, 0), row(2, 1, 0, 'cancelled'), row(3, 10, 0)] });
+  record('one oil on three lines (#PO325 Wild Lily): 10 + 10 into the open lines, the cancelled one skipped',
+    sum(p) === 20 && p.allocations.map((a) => a.rowId).join() === '1,3');
+  record('… and the extra 1 L is a warning, never forced past a line', p.over === 1 * L);
+  p = plan({ accepted: 5, rows: [row(1, 10, 0)] });
+  record('part of an order: 5 of 10 L → 5 L in', sum(p) === 5);
+  p = plan({ accepted: 10, rows: [row(1, 10, 5)] });
+  record('… the rest later → the other 5 L, not 10', sum(p) === 5);
+  p = plan({ accepted: 10, rows: [row(1, 10, 0, 'pending', { missing: true })] });
+  record('a line deleted in Shopify receives nothing', p.allocations.length === 0 && p.over === 10 * L);
+  p = plan({ accepted: 10, rows: [row(1, 10, 3, 'received', { closed: true })] });
+  record('a line closed short receives nothing more', p.allocations.length === 0);
+  p = plan({ accepted: 0, rows: [row(1, 10, 0)] });
+  record('nothing received in Shopify → nothing in', p.allocations.length === 0 && !p.over && !p.short);
 }
 
 console.log(failed ? `\n${failed} FAILED` : '\nAll passed');
