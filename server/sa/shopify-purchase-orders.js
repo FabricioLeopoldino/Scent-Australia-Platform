@@ -182,12 +182,16 @@ async function readReceipts(poGid) {
  * lines carrying no code at all. Silently skipping those is the same fault that
  * let SA_1L_157 sell 30 litres against SA_1L_00157 without debiting anything.
  */
-function resolveLine(line, productsBySku) {
+function resolveLine(line, productsBySku, oilsBySupplierCode = new Map()) {
   const sku = line.inventoryItem?.variant?.sku?.trim();
   if (!sku) return { reason: 'the line carries no product code' };
 
   const product = productsBySku.get(sku);
-  if (!product) return { sku, reason: `no active product carries the code ${sku}` };
+  if (!product) {
+    const p = PURCHASE_SKU.exec(sku);
+    if (p) return resolvePurchaseSku(sku, p, line, oilsBySupplierCode);
+    return { sku, reason: `no active product carries the code ${sku}` };
+  }
 
   const qty = Number(line.totalQuantity);
   const prefix = Object.keys(VARIANT_ML).find((p) => sku.startsWith(`${p}_`));
@@ -205,6 +209,31 @@ function resolveLine(line, productsBySku) {
   const per = unitsPerShopifyUnit(product, sku);
   if (!per) return { sku, product, reason: `how much one ${sku} is, in ${product.unit}, is not set: add its multiplier on the product` };
   return { sku, product, qty: qty * per, perUnit: per };
+}
+
+// A purchasing code, <SUPPLIERCODE>_<COMPANY>[_<COLLECTION><n>] (owner, 15 Dec
+// 2026): FIA261600_MUSE_ARC00001 is FIA's oil FIA261600, for MUSE, The Archive.
+// Purchase-only, never sold. It names the oil by the supplier's code, so it is
+// matched on the Library oil carrying that supplier code, and its quantity is
+// LITRES. The collection says which MUSE stock it goes into; with none, the
+// order's own stock.
+export const PURCHASE_SKU = /^([A-Z]{2,}\d+)_(SA|MUSE)(?:_([A-Z]+)\d*)?$/i;
+const COLLECTION_STOCK = { ARC: 'MUSE_ARCHIVE', LIB: 'MUSE_LIBRARY', ATE: 'MUSE_ATELIER' };
+export const supplierCodeKey = (s) => String(s || '').trim().toUpperCase();
+
+function resolvePurchaseSku(sku, [, code, companyRaw, collection], line, oilsBySupplierCode) {
+  const company = companyRaw.toUpperCase();
+  const stock = collection ? COLLECTION_STOCK[collection.toUpperCase()] : null;
+  if (collection && !stock) return { sku, reason: `${sku}: "${collection}" is not a known collection (ARC, LIB, ATE)` };
+  if (stock && company !== 'MUSE') return { sku, reason: `${sku}: a collection is MUSE's, but the code says ${company}` };
+  const found = oilsBySupplierCode.get(supplierCodeKey(code)) || [];
+  if (!found.length) return { sku, reason: `no active oil in the Library has the supplier code ${code}: add it there first` };
+  if (found.length > 1) return { sku, reason: `${found.length} oils have the supplier code ${code} (${found.map((x) => x.productCode).join(', ')}): keep it on one` };
+  const product = found[0];
+  if (product.unit !== 'mL') return { sku, product, reason: `${product.name} is kept in ${product.unit}, not mL` };
+  const litres = Number(line.totalQuantity);
+  if (!Number.isFinite(litres) || litres <= 0) return { sku, product, reason: `quantity reads "${line.totalQuantity}"` };
+  return { sku, product, qty: litres * 1000, perUnit: 1000, litres, company, stock };
 }
 
 // The sale's rule (server/sa/index.js, Shopify fulfilment): a machine or a
@@ -233,10 +262,15 @@ async function readIncomingPurchaseOrders(productsOrPromise) {
   // disagree about what a code means.
   // A multiplier's key is a code too, as for a sale.
   const bySku = new Map();
+  const bySupplierCode = new Map();
   for (const p of products) {
     if (p.status === 'inactive') continue;
     for (const value of [...Object.values(p.shopifySkus || {}), ...Object.keys(p.skuMultipliers || {})]) {
       if (value) bySku.set(String(value).trim(), p);
+    }
+    if (p.category === 'OILS') {
+      const codes = new Set([p.supplier_code, ...String(p.other_supplier_codes || '').split(',')].map(supplierCodeKey).filter(Boolean));
+      for (const k of codes) bySupplierCode.set(k, [...(bySupplierCode.get(k) || []), p]);
     }
   }
 
@@ -252,7 +286,7 @@ async function readIncomingPurchaseOrders(productsOrPromise) {
     const dest = destinationByName(destination);
 
     const lines = po.lineItems.nodes.map((l) => {
-      const r = resolveLine(l, bySku);
+      const r = resolveLine(l, bySku, bySupplierCode);
       return {
         lineId: l.id,
         inventoryItemId: l.inventoryItem?.id || null, // what a Shopify receipt names: its shipments carry the item, not the line
@@ -269,7 +303,10 @@ async function readIncomingPurchaseOrders(productsOrPromise) {
         currentStock: r.product ? Number(r.product.currentStock) : null,
         unit: r.product?.unit || null,
         category: r.product?.category || null,
-        isOil: r.bottleMl != null,
+        isOil: r.bottleMl != null || r.litres != null,
+        litres: r.litres ?? null,     // a purchasing code: quantity in litres
+        company: r.company || null,   // the company its code names
+        stock: r.stock || null,       // the MUSE stock its collection names
         // In the product's own unit: mL for an oil, units (or its multiplier's unit) otherwise.
         incomingQty: r.qty ?? null,
         perUnit: r.perUnit ?? null,

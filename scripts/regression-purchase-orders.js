@@ -232,5 +232,32 @@ console.log('\nReceiving from Shopify (owner, 15 Dec 2026): never twice, never i
   record('nothing received in Shopify → nothing in', p.allocations.length === 0 && !p.over && !p.short);
 }
 
+console.log('\nMUSE purchasing codes (#PO328, 18 Dec 2026)');
+{
+  const velvet = { id: 'OILS_58', productCode: 'FRAG_0332', name: 'Velvet Skin', unit: 'mL', category: 'OILS', supplier_code: 'FIA261601' };
+  const byCode = new Map([['FIA261601', [velvet]], ['FIA1', [{ ...velvet, productCode: 'A' }, { ...velvet, productCode: 'B' }]]]);
+  const line = (sku, q = 20) => ({ totalQuantity: q, inventoryItem: { variant: { sku } } });
+  const r = resolveLine(line('FIA261601_MUSE_ARC00003'), new Map(), byCode);
+  record('FIA261601_MUSE_ARC00003 is Velvet Skin by its supplier code, 20 L, MUSE The Archive',
+    r.product === velvet && r.qty === 20000 && r.litres === 20 && r.company === 'MUSE' && r.stock === 'MUSE_ARCHIVE' && !r.reason);
+  const candle = resolveLine(line('FIA261601_MUSE'), new Map(), byCode);
+  record('no collection (FIA213479_MUSE): the order\'s own stock', candle.product === velvet && !candle.stock && !candle.reason);
+  record('a supplier code no Library oil has: waits, saying to add it',
+    /add it there first/.test(resolveLine(line('FIA261600_MUSE_ARC00001'), new Map(), byCode).reason || ''));
+  record('two oils with one supplier code: waits, never guesses', /2 oils/.test(resolveLine(line('FIA1_MUSE_ARC1'), new Map(), byCode).reason || ''));
+  record('an unknown collection waits', /not a known collection/.test(resolveLine(line('FIA261601_MUSE_XYZ1'), new Map(), byCode).reason || ''));
+  record('an ordinary SA code is not read as a purchasing code',
+    /no active product carries/.test(resolveLine(line('SA_1L_068'), new Map(), byCode).reason || ''));
+
+  const museRegs = new Map([['OILS_58', { MUSE: { active: true } }]]);
+  const c = { regs: museRegs, since: SINCE, handTyped: new Map() };
+  const l = { ...oil('A1', 'OILS_58', 20), sku: 'FIA261601_MUSE_ARC00003', litres: 20, company: 'MUSE', stock: 'MUSE_ARCHIVE' };
+  record('on a MUSE order it is clean', holdOf(order('#PO328', { stock: 'MUSE', date: '2026-11-25', lines: [l] }), l, c) === null);
+  record('on an SA order it is held: MUSE\'s oil never goes to SA',
+    /is MUSE's/.test(holdOf(order('#PO900', { stock: 'SA', date: '2026-11-25', lines: [l] }), l, c)?.note || ''));
+  record('on a The Atelier order an Archive code is held',
+    /is for MUSE The Archive/.test(holdOf(order('#PO901', { stock: 'MUSE_ATELIER', date: '2026-11-25', lines: [l] }), l, c)?.note || ''));
+}
+
 console.log(failed ? `\n${failed} FAILED` : '\nAll passed');
 process.exit(failed ? 1 : 0);

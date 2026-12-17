@@ -12,9 +12,9 @@
 // index.js. H4 changes where things are done, not what they do to stock (R1).
 import express from 'express';
 import { saPool as pool } from '../db.js';
-import { readIncomingPurchaseOrders, readReceipts, costPerMl, VARIANT_ML } from './shopify-purchase-orders.js';
+import { readIncomingPurchaseOrders, readReceipts, costPerMl, VARIANT_ML, PURCHASE_SKU } from './shopify-purchase-orders.js';
 import { registrationsByProduct, recordMovement, recordRefusal, errorBody, qtyText, balancesAfterCommit, requireRegistered } from './sectors.js';
-import { companyOf, sectorLabel, destinationByStock, SECTOR_KEYS } from '../../shared/sectors.js';
+import { companyOf, sectorLabel, destinationByStock, SECTOR_KEYS, PO_DESTINATIONS } from '../../shared/sectors.js';
 import { withinWarehouseHours } from '../../shared/warehouse-hours.js';
 
 export const router = express.Router();
@@ -43,6 +43,8 @@ export async function migratePurchaseOrders() {
   // A receipt or a correction names its PO line, so a line's history never
   // depends on reading notes (R2). Older receipts are found by their note.
   await pool.query(`ALTER TABLE transactions ADD COLUMN IF NOT EXISTS purchase_order_id INTEGER`);
+  // The same oil bought under another supplier code (MUSE purchasing codes, 18 Dec).
+  await pool.query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS other_supplier_codes TEXT NOT NULL DEFAULT ''`);
   // The cut-off (R9) is the day this code first runs in a database. It is kept
   // in the database, so a restart or a redeploy never moves it.
   await pool.query(`CREATE TABLE IF NOT EXISTS app_settings (
@@ -66,7 +68,7 @@ async function autoAcceptSince() {
 
 export async function loadProducts() {
   return (await pool.query(
-    `SELECT id, "productCode", name, "currentStock", unit, "shopifySkus", "skuMultipliers", "unitPerBox", status, category
+    `SELECT id, "productCode", name, "currentStock", unit, "shopifySkus", "skuMultipliers", "unitPerBox", status, category, supplier_code, other_supplier_codes
        FROM products WHERE status = 'active'`)).rows
     .map((r) => ({ ...r, shopifySkus: json(r.shopifySkus), skuMultipliers: json(r.skuMultipliers) }));
 }
@@ -107,7 +109,8 @@ function handTypedIndex(rows) {
  */
 export function holdOf(o, l, ctx) {
   // An unrecognised code still tells whether it is meant to be an oil bottle.
-  const oil = l.isOil || l.category === 'OILS' || Object.keys(VARIANT_ML).some((p) => (l.sku || '').startsWith(`${p}_`));
+  const oil = l.isOil || l.category === 'OILS' || PURCHASE_SKU.test(l.sku || '')
+    || Object.keys(VARIANT_ML).some((p) => (l.sku || '').startsWith(`${p}_`));
   if (!oil) {
     // Non-oil stock is SA's; MUSE's own components come in Stage 5 (O3). Lines
     // from before the cut-off are shown, never tracked (R9), so the old
@@ -117,6 +120,14 @@ export function holdOf(o, l, ctx) {
   }
   if (!l.matched) return { state: 'unmatched', note: l.reason };
   if (!o.destinationStock) return { state: 'unknown_destination', note: o.destinationError };
+  // A purchasing code names its company and stock: a MUSE Archive oil on an
+  // order for SA is the mix the code exists to stop (owner, 15 Dec).
+  if (l.company && l.company !== companyOf(o.destinationStock)) {
+    return { state: 'unmatched', note: `${l.sku} is ${l.company}'s, but this order goes to ${o.destinationLabel || o.destination}` };
+  }
+  if (l.stock && !(destinationByStock(o.destinationStock)?.receiveInto || []).includes(l.stock)) {
+    return { state: 'unmatched', note: `${l.sku} is for ${sectorLabel(l.stock)}, but this order goes to ${o.destinationLabel || o.destination}` };
+  }
   const hand = ctx.handTyped.get(`${poDigits(o.number)}|${l.productId}`);
   if (hand) return { state: 'by_hand', note: `Typed by hand as ${hand.map((h) => h.order_number).join(', ')}`, hand };
   if (!oil) return null;
@@ -258,8 +269,8 @@ export function buildOrders({ read, rows, regs, since }) {
 
 // ── Accepting ────────────────────────────────────────────────────────────
 
-async function insertAccepted(client, o, l, addedBy, createdBy) {
-  const how = l.isOil ? `${l.bottles} × ${l.bottleMl} mL`
+export async function insertAccepted(client, o, l, addedBy, createdBy) {
+  const how = l.litres != null ? `${l.litres} L (${l.sku})` : l.isOil ? `${l.bottles} × ${l.bottleMl} mL`
     : `${l.quantity} × ${l.sku}${l.perUnit !== 1 ? ` (${l.perUnit} ${l.unit} each)` : ''}`;
   const r = await client.query(
     `INSERT INTO purchase_orders
@@ -272,9 +283,10 @@ async function insertAccepted(client, o, l, addedBy, createdBy) {
     // for an automatic accept). cost_per_unit: per product unit, ex GST; a
     // Shopify cost of 0 is NULL, "No price on the PO", never $0 (S8).
     // destination_stock: whose it is (P6) — what the receipt may go into, and
-    // whether it is SA's on order.
+    // whether it is SA's on order. A purchasing code's collection narrows it
+    // to one MUSE stock (holdOf checked it is inside the order's).
     [l.productId, o.number, l.incomingQty, o.supplier || null, `From Shopify ${o.number} — ${how}`,
-     addedBy, createdBy, o.shopifyId, l.lineId, costPerMl(l.unitCost, l.perUnit), o.destinationStock]);
+     addedBy, createdBy, o.shopifyId, l.lineId, costPerMl(l.unitCost, l.perUnit), l.stock || o.destinationStock]);
   return r.rows[0]?.id || null;
 }
 
@@ -871,8 +883,11 @@ export async function receiveLine(client, { poId, quantity, lines, notes, receiv
     // A Shopify PO's destination names the company (P6, shared/sectors.js):
     // a line outside its stocks is refused, recorded and explained (owner,
     // 30 Oct: "registrar e bloquear e alertar").
-    const dest = destinationByStock(po.destination_stock);
-    receiptLines = split || [{ to: dest?.stock || 'SA', quantity: receivedQty }];
+    // A row may hold one MUSE stock inside its order's destination (a
+    // purchasing code's collection, e.g. MUSE_ARCHIVE): it goes there.
+    const dest = destinationByStock(po.destination_stock)
+      || PO_DESTINATIONS.find((d) => d.receiveInto.includes(po.destination_stock));
+    receiptLines = split || [{ to: dest ? po.destination_stock : 'SA', quantity: receivedQty }];
     if (receiptLines.some((l) => !SECTOR_KEYS.includes(l.to) || !(l.quantity > 0))) throw bad('Each line needs a stock and a quantity above zero');
     const total = receiptLines.reduce((s, l) => s + l.quantity, 0);
     if (Math.abs(total - receivedQty) > 0.001) {

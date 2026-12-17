@@ -86,6 +86,7 @@ export default function ProductManagement({ user, libraryMode = false, company =
     minStockLevel: 0,
     supplier: '',
     supplier_code: '',
+    other_supplier_codes: '',
     unitPerBox: 1,
     shopifySkus: {},
     skuMultipliers: {},
@@ -436,6 +437,7 @@ export default function ProductManagement({ user, libraryMode = false, company =
       minStockLevel: product.minStockLevel,
       supplier: product.supplier || '',
       supplier_code: product.supplier_code || '',
+      other_supplier_codes: product.other_supplier_codes || '',
       unitPerBox: product.unitPerBox || 1,
       shopifySkus: product.shopifySkus || {},
       skuMultipliers: product.skuMultipliers || {},
@@ -465,6 +467,7 @@ export default function ProductManagement({ user, libraryMode = false, company =
       minStockLevel: 0,
       supplier: '',
       supplier_code: '',
+      other_supplier_codes: '',
       unitPerBox: 1,
       shopifySkus: {},
       skuMultipliers: {},
@@ -1047,6 +1050,7 @@ export default function ProductManagement({ user, libraryMode = false, company =
                     </td>
                     <td style={{ fontSize: '13px', color: 'rgba(232,234,242,0.45)', fontFamily: 'monospace' }}>
                       {product.supplier_code || '-'}
+                      {product.other_supplier_codes && <div style={{ fontSize: '11px' }}>also {product.other_supplier_codes}</div>}
                     </td>
                     {['admin', 'root'].includes(user.role) && (
                       <td>
@@ -1412,6 +1416,20 @@ export default function ProductManagement({ user, libraryMode = false, company =
                     onChange={(e) => setFormData({...formData, supplier_code: e.target.value})}
                   />
                 </div>
+
+                {formData.category === 'OILS' && (
+                  <div className="form-group">
+                    <label>Other supplier codes</label>
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="e.g. FIA261600 (the same oil bought for MUSE)"
+                      value={formData.other_supplier_codes || ''}
+                      onChange={(e) => setFormData({...formData, other_supplier_codes: e.target.value})}
+                    />
+                    <small style={{ color: 'var(--text-muted)' }}>Purchase orders with these codes are received into this oil. Separate with commas.</small>
+                  </div>
+                )}
 
                 {/* Bin Location */}
                 <BinLocationInput
