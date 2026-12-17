@@ -42,7 +42,7 @@ router.get('/fragrance-library', auth, async (req, res) => {
     // New York read 67.7 L in The Atelier, which held 20 L).
     const r = await query(
       `SELECT p.id, p.tag, p."productCode" AS code, p.name, p."currentStock" AS current_stock, p.unit, p.exclusivity, p.status, p.candle_of,
-              COALESCE(m.bin_location, p.bin_location) AS bin_location,
+              COALESCE(m.bin_location, p.bin_location) AS bin_location, COALESCE(m.used_by, '{}') AS muse_used_by,
               COALESCE(h.main, 0) AS main, COALESCE(h.muse, 0) AS muse, COALESCE(h.muse_atelier, 0) AS muse_atelier,
               COALESCE(h.muse_library, 0) AS muse_library, COALESCE(h.muse_archive, 0) AS muse_archive, COALESCE(h.held, 0) AS held
        FROM sa.products p
