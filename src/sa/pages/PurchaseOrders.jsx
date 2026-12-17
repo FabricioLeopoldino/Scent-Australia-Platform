@@ -40,7 +40,7 @@ const VIEWS = [
 // A PO's fragrance lines are in litres (owner, 15 Dec 2026): SA_1L. A 400 mL
 // or 500 mL code on a PO is how #PO325 ordered 4 L where 10 L was meant.
 const NOT_LITRES = /^SA_(CA|HF|CDIFF)_/;
-const isOilLine = (l) => l.isOil || l.category === 'OILS' || /^SA_(1L|CA|HF|CDIFF|PRO)_/.test(l.sku || '');
+const isOilLine = (l) => l.isOil || l.category === 'OILS' || (/^SA_(1L|CA|HF|CDIFF|PRO)_/.test(l.sku || '') || /^[A-Z]{2,}\d+_(SA|MUSE)(_|$)/i.test(l.sku || ''));
 // What is still coming on a line, in the product's unit: the platform's "still
 // due" once accepted, and the whole line when it will be accepted by itself on
 // the next read. A line waiting for a PERSON is not counted: on 15 Dec those
