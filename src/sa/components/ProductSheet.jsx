@@ -158,6 +158,7 @@ export default function ProductSheet({ product, place = 'stock', actions = [], c
             {detail('Colour', product.color && <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}><Swatch color={product.color} />{product.color}</span>)}
             {detail('Supplier', product.supplier)}
             {detail('Supplier code', product.supplier_code && <span style={{ fontFamily: 'monospace' }}>{product.supplier_code}</span>)}
+            {product.other_supplier_codes && detail('Other supplier codes', <span style={{ fontFamily: 'monospace' }}>{product.other_supplier_codes}</span>)}
             {(product.status || 'active') === 'inactive' && detail('Status', <span style={{ color: '#94a3b8' }}>Inactive</span>)}
           </div>
         </div>

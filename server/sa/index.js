@@ -724,6 +724,7 @@ router.get('/products', async (req, res) => {
       autoDailyRate: autoMins?.get(row.id)?.rate ?? null, // same unit as stock, per day
       supplier: row.supplier || '',
       supplier_code: row.supplier_code || '',
+      other_supplier_codes: row.other_supplier_codes || '',
       unitPerBox: parseInt(row.unitPerBox) || 1,
       stockBoxes: parseInt(row.stockBoxes) || 0,
       shopifySkus: parseJSONB(row.shopifySkus),
@@ -786,6 +787,7 @@ router.get('/products/:id', async (req, res) => {
       minStockLevel: parseFloat(row.minStockLevel) || 0,
       supplier: row.supplier || '',
       supplier_code: row.supplier_code || '',
+      other_supplier_codes: row.other_supplier_codes || '',
       unitPerBox: parseInt(row.unitPerBox) || 1,
       stockBoxes: parseInt(row.stockBoxes) || 0,
       shopifySkus: parseJSONB(row.shopifySkus),
@@ -798,12 +800,19 @@ router.get('/products/:id', async (req, res) => {
   }
 });
 
+// Other supplier codes (18 Dec 2026): the same oil bought under another code,
+// e.g. Pepperwood FIA223424 for SA and FIA261600 for MUSE The Archive. Only the
+// PO read uses them; the Shopify title keeps the main supplier code.
+// undefined = not sent (keep); otherwise upper-case, comma-separated.
+const normaliseCodes = (v) => (v === undefined || v === null ? null
+  : [...new Set(String(v).split(/[\s,;/]+/).map((c) => c.trim().toUpperCase()).filter(Boolean))].join(', '));
+
 router.post('/products', async (req, res) => {
   if (!['admin', 'root'].includes(req.user.role)) return res.status(403).json({ error: 'Only admin or root can create products' });
   try {
     const {
       name, category, productCode, tag, unit, currentStock,
-      minStockLevel, shopifySkus, skuMultipliers, supplier, supplier_code, unitPerBox,
+      minStockLevel, shopifySkus, skuMultipliers, supplier, supplier_code, unitPerBox, other_supplier_codes,
       subCategory, sub_category, color, location, bin_location, userId, exclusivity
     } = req.body;
 
@@ -918,14 +927,15 @@ router.post('/products', async (req, res) => {
       `INSERT INTO products
        (id, tag, "productCode", name, category, unit, "currentStock", "minStockLevel",
         "shopifySkus", "skuMultipliers", supplier, "supplier_code", "unitPerBox", "stockBoxes", "incoming_orders",
-        sub_category, color, location, bin_location, exclusivity, supplier_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+        sub_category, color, location, bin_location, exclusivity, supplier_id, other_supplier_codes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
        RETURNING *`,
       [
         newId, newTag, newProductCode, name, category, unit || 'units',
         currentStock || 0, minStockLevel || 0, skusJson, skuMultipliersJson,
         sup?.supplier ?? '', supplier_code || '', unitPerBox || 1, stockBoxes, '[]',
-        finalSubCategory, finalColor, finalLocation, finalBinLocation, finalExclusivity, sup?.supplier_id ?? null
+        finalSubCategory, finalColor, finalLocation, finalBinLocation, finalExclusivity, sup?.supplier_id ?? null,
+        normaliseCodes(other_supplier_codes) ?? ''
       ]
     );
     await registerOil(c, result.rows[0].id, registerIn, req.user.id);
@@ -996,6 +1006,7 @@ router.post('/products', async (req, res) => {
       minStockLevel: parseFloat(row.minStockLevel),
       supplier: row.supplier,
       supplier_code: row.supplier_code,
+      other_supplier_codes: row.other_supplier_codes || '',
       unitPerBox: parseInt(row.unitPerBox),
       stockBoxes: parseInt(row.stockBoxes),
       shopifySkus: parseJSONB(row.shopifySkus),
@@ -1016,7 +1027,7 @@ router.put('/products/:id', async (req, res) => {
     const productId = req.params.id;
     const {
       name, category, productCode, tag, unit, currentStock,
-      minStockLevel, shopifySkus, skuMultipliers, supplier, supplier_code, unitPerBox,
+      minStockLevel, shopifySkus, skuMultipliers, supplier, supplier_code, unitPerBox, other_supplier_codes,
       subCategory, sub_category, color, location, bin_location, exclusivity
     } = req.body;
 
@@ -1150,14 +1161,15 @@ router.put('/products/:id', async (req, res) => {
        location = CASE WHEN $14::text IS NOT NULL THEN $14 ELSE location END,
        bin_location = CASE WHEN $15::text IS NOT NULL THEN $15 ELSE bin_location END,
        exclusivity = CASE WHEN $17::boolean THEN $18 ELSE exclusivity END,
-       supplier_id = CASE WHEN $19::boolean THEN $20::int ELSE supplier_id END
+       supplier_id = CASE WHEN $19::boolean THEN $20::int ELSE supplier_id END,
+       other_supplier_codes = COALESCE($21, other_supplier_codes)
        WHERE id = $16
        RETURNING *`,
       [
         name, category, productCode, tag, unit, minStockLevel,
         skusJson, skuMultipliersJson, sup ? sup.supplier : null, supplier_code, unitPerBox,
         finalSubCategory ?? null, finalColor ?? null, finalLocation ?? null, finalBinLocation ?? null, productId,
-        exclusivitySent, finalExclusivity, !!sup, sup?.supplier_id ?? null
+        exclusivitySent, finalExclusivity, !!sup, sup?.supplier_id ?? null, normaliseCodes(other_supplier_codes)
       ]
     );
 
@@ -1182,6 +1194,7 @@ router.put('/products/:id', async (req, res) => {
       minStockLevel: parseFloat(row.minStockLevel),
       supplier: row.supplier,
       supplier_code: row.supplier_code,
+      other_supplier_codes: row.other_supplier_codes || '',
       unitPerBox: parseInt(row.unitPerBox),
       stockBoxes: parseInt(row.stockBoxes),
       shopifySkus: parseJSONB(row.shopifySkus),

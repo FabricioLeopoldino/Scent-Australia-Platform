@@ -43,6 +43,8 @@ export async function migratePurchaseOrders() {
   // A receipt or a correction names its PO line, so a line's history never
   // depends on reading notes (R2). Older receipts are found by their note.
   await pool.query(`ALTER TABLE transactions ADD COLUMN IF NOT EXISTS purchase_order_id INTEGER`);
+  // The same oil bought under another supplier code (MUSE purchasing codes, 18 Dec).
+  await pool.query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS other_supplier_codes TEXT NOT NULL DEFAULT ''`);
   // The cut-off (R9) is the day this code first runs in a database. It is kept
   // in the database, so a restart or a redeploy never moves it.
   await pool.query(`CREATE TABLE IF NOT EXISTS app_settings (
@@ -66,7 +68,7 @@ async function autoAcceptSince() {
 
 export async function loadProducts() {
   return (await pool.query(
-    `SELECT id, "productCode", name, "currentStock", unit, "shopifySkus", "skuMultipliers", "unitPerBox", status, category, supplier_code
+    `SELECT id, "productCode", name, "currentStock", unit, "shopifySkus", "skuMultipliers", "unitPerBox", status, category, supplier_code, other_supplier_codes
        FROM products WHERE status = 'active'`)).rows
     .map((r) => ({ ...r, shopifySkus: json(r.shopifySkus), skuMultipliers: json(r.skuMultipliers) }));
 }

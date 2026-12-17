@@ -268,9 +268,9 @@ async function readIncomingPurchaseOrders(productsOrPromise) {
     for (const value of [...Object.values(p.shopifySkus || {}), ...Object.keys(p.skuMultipliers || {})]) {
       if (value) bySku.set(String(value).trim(), p);
     }
-    if (p.category === 'OILS' && supplierCodeKey(p.supplier_code)) {
-      const k = supplierCodeKey(p.supplier_code);
-      bySupplierCode.set(k, [...(bySupplierCode.get(k) || []), p]);
+    if (p.category === 'OILS') {
+      const codes = new Set([p.supplier_code, ...String(p.other_supplier_codes || '').split(',')].map(supplierCodeKey).filter(Boolean));
+      for (const k of codes) bySupplierCode.set(k, [...(bySupplierCode.get(k) || []), p]);
     }
   }
 
