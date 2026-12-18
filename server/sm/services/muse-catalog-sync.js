@@ -200,12 +200,14 @@ async function syncProduct(tq, product, { userId = null } = {}) {
 // The oil is registered for MUSE as used by this unit (what the register scripts do).
 async function registerOil(tq, oilId, unit, commercialName, userId) {
   const sector = SECTOR_FOR_UNIT[unit]
-  const reg = (await tq(`SELECT id, used_by FROM sa.fragrance_registrations WHERE product_id = $1 AND company = 'MUSE' FOR UPDATE`, [oilId])).rows[0]
+  const reg = (await tq(`SELECT id, used_by, active FROM sa.fragrance_registrations WHERE product_id = $1 AND company = 'MUSE' FOR UPDATE`, [oilId])).rows[0]
   if (!reg) {
     await tq(`INSERT INTO sa.fragrance_registrations (product_id, company, commercial_name, used_by, active) VALUES ($1,'MUSE',$2,ARRAY[$3],true)`,
       [oilId, commercialName, sector])
-  } else if (!(reg.used_by || []).includes(sector)) {
-    await tq(`UPDATE sa.fragrance_registrations SET used_by = array_append(COALESCE(used_by, '{}'), $1), updated_at = NOW() WHERE id = $2`, [sector, reg.id])
+  } else if (!(reg.used_by || []).includes(sector) || !reg.active) {
+    // A retired registration (muse-oil-cleanup, 18 Dec 2026) comes back when a unit sells the oil again.
+    await tq(`UPDATE sa.fragrance_registrations SET used_by = CASE WHEN $1 = ANY(COALESCE(used_by, '{}')) THEN used_by
+        ELSE array_append(COALESCE(used_by, '{}'), $1) END, active = true, updated_at = NOW() WHERE id = $2`, [sector, reg.id])
   } else return
   await tq(`INSERT INTO sa.audit_log (user_id, action, entity_type, entity_id, entity_name, details) VALUES ($1,'fragrance_registered','product',$2,$3,$4)`,
     [userId, oilId, commercialName, JSON.stringify({ company: 'MUSE', used_by: sector, note: 'MUSE catalogue from Shopify' })])

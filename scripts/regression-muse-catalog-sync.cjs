@@ -45,7 +45,11 @@ for (const m of dbjs.slice(start, dbjs.indexOf('// Stock shared with SA', start)
 
     console.log('2. Link the fragrance')
     const oil = (await tq(`SELECT id FROM sa.products WHERE category = 'OILS' AND COALESCE(status,'active') = 'active' AND COALESCE(exclusivity,'') IN ('', 'SHARED', 'MUSE') ORDER BY id LIMIT 1`)).rows[0].id
+    // A retired MUSE registration (muse-oil-cleanup) must come back when a unit sells the oil again.
+    await tq(`UPDATE sa.fragrance_registrations SET active = false WHERE product_id = $1 AND company = 'MUSE'`, [oil])
     await sync.linkFragrance(tq, { shopifyProductId: lib.id, oilId: oil, userId: null })
+    const back = (await tq(`SELECT active FROM sa.fragrance_registrations WHERE product_id = $1 AND company = 'MUSE'`, [oil])).rows[0]
+    ok(back.active === true, 'a retired MUSE registration is reactivated')
     ok((await prod('Muse_TS99991')).oil_id === oil, 'oil set on every format of the product')
     ok((await pend(lib.id)).length === 0, 'panel cleared')
     ok((await tq(`SELECT used_by FROM sa.fragrance_registrations WHERE product_id = $1 AND company = 'MUSE'`, [oil])).rows[0].used_by.includes('MUSE_LIBRARY'), 'oil registered for MUSE, The Library')

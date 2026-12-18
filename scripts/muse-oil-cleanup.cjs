@@ -4,7 +4,8 @@
 //   1. The Archive's From the Bookcase and Morning Air sell MUSE's own oils
 //      (FIA261600 Pepperwood, FIA261654 Desert Flowers — "Exclusive to MUSE",
 //      possibly a different scent), not SA's. Their variants are re-pointed,
-//      in place (SKU, stock and history untouched), once those oils exist.
+//      in place (SKU, stock and history untouched). Step 0 creates the two
+//      oils first when they do not exist yet.
 //   2. A MUSE registration's "used by" becomes the units that sell the oil,
 //      plus any unit still holding stock of it. With none, and no MUSE stock,
 //      the MUSE registration is retired (kept, inactive).
@@ -29,6 +30,10 @@ const RELINK = [
   { fragrance: 'From the Bookcase', supplierCode: 'FIA261600', was: 'Pepperwood' },
   { fragrance: 'Morning Air', supplierCode: 'FIA261654', was: 'Desert Flowers' },
 ]
+// The SKUs an oil gets when created on the product screen (server/sa/index.js
+// generateAutoSkus). An oil exclusive to MUSE is never published to the SA store.
+const autoSkus = (n) => Object.fromEntries(['SA_CA', 'SA_1L', 'SA_CDIFF', 'SA_PRO', 'SA_HF']
+  .map((k) => [k, `${k}_${String(n).padStart(5, '0')}`]))
 const BY = 'muse-oil-cleanup (owner, 18 Dec 2026)'
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i])
 
@@ -42,7 +47,30 @@ const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i])
   try {
     await c.query('BEGIN')
 
-    console.log('1. The Archive, re-pointed at MUSE\'s own oils')
+    console.log('0. MUSE\'s own Archive oils, created if missing (as the product screen does: exclusive to MUSE, registered only in MUSE → Archive, no stock)')
+    for (const r of RELINK) {
+      const have = await q(`SELECT "productCode" code, name FROM sa.products WHERE category = 'OILS' AND upper(trim(supplier_code)) = $1`, [r.supplierCode])
+      if (have.length) { console.log(`   ${r.supplierCode}: already exists (${have.map((o) => `${o.code} ${o.name}`).join(', ')})`); continue }
+      // Same numbering as the screen: next FRAG / #SA number, next OILS_ id; supplier from FIA's last MUSE oil.
+      const [n] = await q(`SELECT GREATEST(max(CAST(SUBSTRING("productCode" FROM '[0-9]+') AS INTEGER)),
+          max(CAST(SUBSTRING(tag FROM '[0-9]+') AS INTEGER))) + 1 AS num,
+        (SELECT max(CAST(SUBSTRING(id FROM '[0-9]+') AS INTEGER)) FROM sa.products WHERE id LIKE 'OILS\\_%') AS idnum
+        FROM sa.products WHERE category = 'OILS'`)
+      const [sup] = await q(`SELECT supplier, supplier_id FROM sa.products WHERE category = 'OILS' AND exclusivity = 'MUSE'
+        AND upper(supplier) = 'FIA' ORDER BY "productCode" DESC LIMIT 1`)
+      const id = `OILS_${(n.idnum || 0) + 1}`, code = `FRAG_${String(n.num).padStart(4, '0')}`, tag = `#SA${String(n.num).padStart(5, '0')}`
+      const name = `${r.was} - Muse Archive (${r.fragrance})`
+      await c.query(`INSERT INTO sa.products (id, tag, "productCode", name, category, unit, "currentStock", "minStockLevel",
+          "shopifySkus", "skuMultipliers", supplier, supplier_code, "unitPerBox", "stockBoxes", incoming_orders, exclusivity, supplier_id, other_supplier_codes)
+        VALUES ($1,$2,$3,$4,'OILS','mL',0,0,$5,'{}',$6,$7,1,0,'[]','MUSE',$8,'')`,
+        [id, tag, code, name, JSON.stringify(autoSkus(n.num)), sup?.supplier ?? 'FIA', r.supplierCode, sup?.supplier_id ?? null])
+      await c.query(`INSERT INTO sa.fragrance_registrations (product_id, company, commercial_name, used_by) VALUES ($1, 'MUSE', $2, $3)`,
+        [id, r.fragrance, ['MUSE_ARCHIVE']])
+      await audit('sa', 'product_created', 'product', id, name, { category: 'OILS', productCode: code, registeredIn: ['MUSE'] })
+      console.log(`   ${code} ${name}: created (${r.supplierCode}, ${id}, ${tag})`)
+    }
+
+    console.log('\n1. The Archive, re-pointed at MUSE\'s own oils')
     for (const r of RELINK) {
       const oils = await q(`SELECT id, "productCode" code, name, exclusivity FROM sa.products
         WHERE category = 'OILS' AND status = 'active' AND upper(trim(supplier_code)) = $1`, [r.supplierCode])
