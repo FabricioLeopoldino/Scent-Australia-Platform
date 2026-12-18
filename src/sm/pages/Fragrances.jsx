@@ -28,6 +28,9 @@ export default function Fragrances() {
   const [loading, setLoading]         = useState(true)
   const [search, setSearch]           = useState('')
   const [showInactive, setShowInactive] = useState(false)
+  // A MUSE tile shows the oils its own unit uses (registration "used by"),
+  // not the whole Library (owner, 18 Dec 2026: The Archive listed 288 oils).
+  const [allOils, setAllOils] = useState(false)
   const { addToast } = useToast()
 
   useEffect(() => { load() }, [showInactive])
@@ -42,14 +45,15 @@ export default function Fragrances() {
     finally { setLoading(false) }
   }
 
-  const displayed = oils.filter(o =>
+  const mine = own && !allOils ? oils.filter(o => (o.muse_used_by || []).includes(own)) : oils
+  const displayed = mine.filter(o =>
     !search ||
     (o.name || '').toLowerCase().includes(search.toLowerCase()) ||
     (o.code || '').toLowerCase().includes(search.toLowerCase()) ||
     (o.tag || '').toLowerCase().includes(search.toLowerCase())
   )
-  const totalMl = oils.reduce((sum, o) => sum + parseFloat(o.current_stock || 0), 0)
-  const emptyCount = oils.filter(o => usable(o, own) <= 0).length
+  const totalMl = mine.reduce((sum, o) => sum + parseFloat(o.current_stock || 0), 0)
+  const emptyCount = mine.filter(o => usable(o, own) <= 0).length
 
   return (
     <div style={{ padding: 28 }}>
@@ -69,7 +73,7 @@ export default function Fragrances() {
 
       {/* Stats */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14, marginBottom: 22, maxWidth: 560 }}>
-        <Stat label="Oils available" value={oils.length} color="#a78bfa" />
+        <Stat label={own && !allOils ? 'Oils this unit uses' : 'Oils available'} value={mine.length} color="#a78bfa" />
         <Stat label="Total stock, all companies" value={(() => { const s = splitVolume(totalMl, 'ml'); return `${s.value} ${s.unit}` })()} color="#60a5fa" />
         <Stat label="Out of Stock" value={emptyCount} color={emptyCount > 0 ? '#f87171' : '#4ade80'} />
       </div>
@@ -91,6 +95,16 @@ export default function Fragrances() {
         }}>
           Show Inactive
         </button>
+        {own && (
+          <button onClick={() => setAllOils(v => !v)} style={{
+            background: allOils ? 'rgba(251,191,36,0.15)' : 'rgba(255,255,255,0.05)',
+            border: allOils ? '1px solid rgba(251,191,36,0.4)' : '1px solid rgba(255,255,255,0.1)',
+            color: allOils ? '#fbbf24' : 'rgba(232,234,242,0.6)',
+            borderRadius: 20, padding: '6px 14px', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+          }}>
+            {allOils ? 'Showing every oil' : 'Show every oil'}
+          </button>
+        )}
       </div>
 
       {loading ? (
