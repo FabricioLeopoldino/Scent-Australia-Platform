@@ -283,6 +283,9 @@ export default function ProductManagement({ user, libraryMode = false, company =
         if (!editingProduct) {
           const created = await res.json().catch(() => ({}));
           if (created.shopify_notice) showToast(`Created in the platform only. ${created.shopify_notice}`, 'warning', 9000);
+          // An oil created without SA must be registered somewhere, or nothing can
+          // be received or adjusted into it (5 oils of 23 Nov sat like that, 22 Dec).
+          if (fullLibrary && formData.category === 'OILS' && !registerInSa && created.id) setRegisterFor(created);
         }
         setShowAddModal(false);
         setAddForSku(null);
@@ -1362,7 +1365,7 @@ export default function ProductManagement({ user, libraryMode = false, company =
                       Register in SA
                     </label>
                     <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
-                      For MUSE, use Register on the oil's row once it is created.
+                      Unticked, the Register window opens once the oil is created, to register it in MUSE.
                     </div>
                   </div>
                 )}
@@ -1585,6 +1588,7 @@ export default function ProductManagement({ user, libraryMode = false, company =
       {registerFor && (
         <RegisterFragranceModal
           product={registerFor}
+          company={registerFor.exclusivity === 'MUSE' ? 'MUSE' : 'SA'}
           showToast={showToast}
           onClose={() => setRegisterFor(null)}
           onDone={(regs) => {
@@ -1601,6 +1605,8 @@ export default function ProductManagement({ user, libraryMode = false, company =
           product={adjustFor}
           showToast={showToast}
           onClose={() => setAdjustFor(null)}
+          onRegister={fullLibrary && ['admin', 'root'].includes(user.role)
+            ? () => { setRegisterFor(adjustFor); setAdjustFor(null); } : undefined}
           onDone={(data) => {
             // The row at once, from the server's reply; the full list reloads after.
             setProducts((prev) => prev.map((p) => (p.id === adjustFor.id
