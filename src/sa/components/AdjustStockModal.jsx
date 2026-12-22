@@ -20,7 +20,7 @@ import ConfirmModal from './ConfirmModal';
 //     order number, from the stock, then MUSE (shared), then SA (S4, S9).
 //     Any other MUSE removal stops at zero (A7).
 //   The main store is not offered (D4): a wrong receipt is corrected on it.
-export default function AdjustStockModal({ product, onClose, onDone, showToast }) {
+export default function AdjustStockModal({ product, onClose, onDone, showToast, onRegister }) {
   const oil = product.category === 'OILS';
   const regs = product.registrations || {};
   const stocks = oil ? SECTORS.filter((s) => s.key !== 'MAIN' && regs[s.company]?.active) : [];
@@ -113,10 +113,23 @@ export default function AdjustStockModal({ product, onClose, onDone, showToast }
                   </button>
                 ))}
               </div>
-              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 6 }}>
-                {stocks.length ? 'Only the companies this oil is registered in.' : 'This oil is not registered in any company: register it first.'}
-                {' '}The main store is corrected on its receipt, not here.
-              </div>
+              {stocks.length ? (
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 6 }}>
+                  Only the companies this oil is registered in. The main store is corrected on its receipt, not here.
+                </div>
+              ) : (
+                // Cuban Tobacco, 22 Dec: a grey hint here and a grey Confirm read as a broken button.
+                <div role="alert" style={{ padding: '10px 14px', borderRadius: 8, marginTop: 8, fontSize: 13,
+                  background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.35)', color: '#f87171',
+                  display: 'flex', alignItems: 'center', gap: 12, justifyContent: 'space-between' }}>
+                  <span>This oil is not registered in SA or MUSE, so it has no stock to adjust. Register it first.</span>
+                  {onRegister && (
+                    <button type="button" className="btn btn-primary" onClick={onRegister} style={{ fontSize: 12, padding: '6px 12px', flexShrink: 0 }}>
+                      Register
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 14 }}>
